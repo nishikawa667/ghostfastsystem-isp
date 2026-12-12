@@ -31,8 +31,6 @@ async function completeCommand(config: NonNullable<ReturnType<typeof getAgentCon
   if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id)) {
     return NextResponse.json({ error: "invalid_command_id" }, { status: 400 });
   }
-  const { data: queued } = await config.db.from("router_commands")
-    .select("command,payload").eq("id", body.id).maybeSingle();
   const { data, error } = await config.db.rpc("agent_complete_command", {
     p_token: config.token,
     p_id: body.id,
@@ -42,16 +40,6 @@ async function completeCommand(config: NonNullable<ReturnType<typeof getAgentCon
   if (error) {
     console.error("AGENT_COMMAND_RPC_FAILED", error.code, error.message);
     return NextResponse.json({ error: "command_update_failed" }, { status: 503 });
-  }
-  if (body.status === "done" && queued?.command === "customer_delete") {
-    const customerId = String(queued.payload?.customer_id || "");
-    if (customerId) {
-      const { error: deleteError } = await config.db.from("isp_customers").delete().eq("id", customerId);
-      if (deleteError) {
-        console.error("CUSTOMER_DELETE_DB_FAILED", deleteError.message);
-        return NextResponse.json({ error: "customer_removed_from_router_but_db_cleanup_failed" }, { status: 503 });
-      }
-    }
   }
   return NextResponse.json(data ?? { ok: true });
 }
