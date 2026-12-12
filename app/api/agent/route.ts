@@ -119,16 +119,28 @@ export async function POST(req: NextRequest) {
         routerCommand = ':local gfsIf [/interface find where name=' + quoteRos(name) + ']; :if ([:len $gfsIf] != 1) do={ :error "interface_not_found_or_ambiguous" }; /interface set $gfsIf disabled=' + disabled;
       }
       if (!routerCommand) continue;
-      const doneBody = '{"action":"complete_command","id":"' + id + '","status":"done","result":{"ok":true}}';
-      const failedBody = '{"action":"complete_command","id":"' + id + '","status":"failed","result":{"ok":false,"message":"routeros_command_failed"}}';
+
+      const doneBody = '{"action":"complete_command","id":"' + id + '","status":"done","result":{"ok":true,"stage":"routeros_execution"}}';
+      const failedBody = '{"action":"complete_command","id":"' + id + '","status":"failed","result":{"ok":false,"message":"routeros_command_failed","stage":"routeros_execution"}}';
       const acknowledge = (body: string) => '/tool fetch url="https://ghostfastsystem-isp-nishikawa667.vercel.app/api/agent" http-method=post http-header-field=("Authorization: Bearer " . $gfsAgentToken . ",Content-Type: application/json") http-data=' + quoteRos(body) + ' keep-result=no check-certificate=no';
+
+      // Separate RouterOS execution from the HTTP acknowledgement. Previously,
+      // a failed acknowledgement was caught as if the RouterOS command had failed.
+      // RouterOS 6 exposes only the on-error branch here, so persist the stage.
       lines.push([
         "{",
         "  :global gfsAgentToken",
+        "  :local gfsCommandOk true",
         "  :do {",
         "    " + routerCommand,
-        "    " + acknowledge(doneBody),
         "  } on-error={",
+        "    :set gfsCommandOk false",
+        "    :log error \"GhostFast: fallo ejecutando comando " + command + " en RouterOS\"",
+        "  }",
+        "  :if ($gfsCommandOk) do={",
+        "    " + acknowledge(doneBody),
+        "    :log info \"GhostFast: comando " + command + " ejecutado; confirmacion enviada\"",
+        "  } else={",
         "    " + acknowledge(failedBody),
         "  }",
         "}"
