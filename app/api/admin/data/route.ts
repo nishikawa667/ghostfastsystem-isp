@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
       db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,price,active,created_at").order("created_at", { ascending: false }),
       db.from("isp_customers").select("id,full_name,document_number,phone,service_type,username,ip_address,mac_address,plan_id,status,expires_at,notes,created_at,updated_at").order("created_at", { ascending: false }),
       db.from("router_commands").select("id,command,status,result,created_at,completed_at").eq("router_key", "rb3011-main").order("created_at", { ascending: false }).limit(30),
-      db.from("routers").select("online,last_seen,identity,version").eq("router_key", "rb3011-main").maybeSingle(),
+      db.from("routers").select("online,last_seen,identity,version,active_hotspot_sessions,active_pppoe_sessions,sessions_seen_at").eq("router_key", "rb3011-main").maybeSingle(),
     ]);
     const error = plans.error || customers.error || commands.error || router.error;
     if (error) return fail(error.message, 503);
