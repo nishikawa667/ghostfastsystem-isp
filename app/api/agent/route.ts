@@ -66,6 +66,14 @@ export async function POST(req: NextRequest) {
         } else if (p.service_type === "hotspot") {
           routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }; :local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ /ip hotspot user add name=' + username + ' password=' + password + ' profile=' + profile + ' comment=' + comment + ' } else={ /ip hotspot user set $gfsUser password=' + password + ' profile=' + profile + ' comment=' + comment + ' disabled=no }';
         }
+      } else if (command === "plan_profile_create") {
+        const profile = quoteRos(p.profile_name);
+        const rate = quoteRos(p.rate_limit);
+        if (p.service_type === "pppoe") {
+          routerCommand = ':local gfsProfile [/ppp profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ppp profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ppp profile set $gfsProfile rate-limit=' + rate + ' }';
+        } else if (p.service_type === "hotspot") {
+          routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }';
+        }
       } else if (command === "customer_status") {
         const username = quoteRos(p.username);
         const disabled = p.disabled === true ? "yes" : "no";
