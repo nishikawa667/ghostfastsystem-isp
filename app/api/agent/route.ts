@@ -121,8 +121,8 @@ export async function POST(req: NextRequest) {
         }
       } else if (command === "customer_delete") {
         const username = quoteRos(p.username);
-        if (p.service_type === "pppoe") routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ppp secret remove $gfsUser }';
-        else if (p.service_type === "hotspot") routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ip hotspot user remove $gfsUser }';
+        if (p.service_type === "pppoe") routerCommand = '/ppp active remove [find where name=' + username + ']; :local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ppp secret remove $gfsUser }';
+        else if (p.service_type === "hotspot") routerCommand = '/ip hotspot active remove [find where user=' + username + ']; :local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ip hotspot user remove $gfsUser }';
       } else if (command === "customer_status") {
         const username = quoteRos(p.username);
         const disabled = p.disabled === true ? "yes" : "no";
