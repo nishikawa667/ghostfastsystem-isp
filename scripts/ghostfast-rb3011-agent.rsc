@@ -95,7 +95,8 @@
                 :log error ("GhostFast: no se pudo confirmar comando " . $commandId)
             }
         }
-        :log info ("GhostFast: heartbeat y cola revisados - " . $identity)
+        /system scheduler disable [find where name="ghostfast-agent-scheduler"]
+        :log info ("GhostFast: agente v2 activo; scheduler anterior desactivado - " . $identity)
     } on-error={
         :log error "GhostFast: fallo de heartbeat o lectura de comandos"
     }
