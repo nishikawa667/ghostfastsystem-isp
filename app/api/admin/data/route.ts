@@ -105,6 +105,7 @@ export async function POST(req: NextRequest) {
       const { data: current, error: currentError } = await db.from("isp_customers").select("id,username,service_type,status").eq("id", id).single();
       if (currentError || !current) return fail("customer_not_found", 404);
       if (current.status === "cancelled") return fail("customer_cancelled", 409);
+      if (!["hotspot", "pppoe"].includes(current.service_type)) return fail("unsupported_customer_service", 409);
       const { data: plan, error: planError } = await db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,active").eq("id", planId).single();
       if (planError || !plan || !plan.active) return fail("plan_not_available", 409);
       const profileName = "gfs_" + plan.id.replace(/-/g, "").slice(0, 12);
