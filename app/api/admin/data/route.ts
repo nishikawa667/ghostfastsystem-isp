@@ -95,6 +95,63 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, customer, message: "Cliente guardado; esperando confirmación del MikroTik." });
     }
 
+    if (body.action === "update_customer") {
+      const id = String(body.id || "");
+      const fullName = String(body.full_name || "").trim().slice(0, 100);
+      const username = String(body.username || "").trim().slice(0, 64);
+      const password = String(body.password || "");
+      const planId = String(body.plan_id || "");
+      if (!id || !fullName || !/^[A-Za-z0-9_.@-]{3,64}$/.test(username) || (password && (password.length < 8 || password.length > 64)) || !planId) return fail("invalid_customer");
+      const { data: current, error: currentError } = await db.from("isp_customers").select("id,username,service_type,status").eq("id", id).single();
+      if (currentError || !current) return fail("customer_not_found", 404);
+      if (current.status === "cancelled") return fail("customer_cancelled", 409);
+      const { data: plan, error: planError } = await db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,active").eq("id", planId).single();
+      if (planError || !plan || !plan.active) return fail("plan_not_available", 409);
+      const profileName = "gfs_" + plan.id.replace(/-/g, "").slice(0, 12);
+      const uploadRate = Number(plan.upload_mbps), downloadRate = Number(plan.download_mbps);
+      const burst = plan.burst_download_mbps && plan.burst_upload_mbps ? ` ${Number(plan.burst_upload_mbps)}M/${Number(plan.burst_download_mbps)}M ${uploadRate}M/${downloadRate}M 10s/10s` : "";
+      const rateLimit = `${uploadRate}M/${downloadRate}M${burst}`;
+      const update: Record<string, unknown> = {
+        full_name: fullName, username, plan_id: planId,
+        document_number: body.document_number ? String(body.document_number).slice(0, 40) : null,
+        phone: body.phone ? String(body.phone).slice(0, 40) : null,
+        status: "pending", updated_at: new Date().toISOString(),
+      };
+      if (password) update.password_secret = encryptSubscriberPassword(password);
+      const { error: updateError } = await db.from("isp_customers").update(update).eq("id", id);
+      if (updateError) return fail(updateError.message, 409);
+      const payload: Record<string, unknown> = {
+        customer_id: id, service_type: current.service_type, username,
+        old_username: current.username, profile_name: profileName, rate_limit: rateLimit, comment: fullName,
+      };
+      if (password) payload.password_secret = update.password_secret;
+      const { error: queueError } = await db.from("router_commands").insert({
+        router_key: "rb3011-main", command: "customer_update", payload,
+      });
+      if (queueError) {
+        await db.from("isp_customers").update({ status: current.status, updated_at: new Date().toISOString() }).eq("id", id);
+        return fail("command_queue_failed: " + queueError.message, 503);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_update_queued", details: { customer_id: id, username, plan_id: planId } });
+      return NextResponse.json({ ok: true, message: "Edición y cambio de velocidad enviados al MikroTik. El cliente quedará pendiente hasta la confirmación." });
+    }
+
+    if (body.action === "delete_customer") {
+      const id = String(body.id || "");
+      if (!id) return fail("invalid_customer");
+      const { data: customer, error } = await db.from("isp_customers").select("id,username,service_type,status").eq("id", id).single();
+      if (error || !customer) return fail("customer_not_found", 404);
+      if (!customer.username || !["hotspot", "pppoe"].includes(customer.service_type)) return fail("unsupported_customer_service", 409);
+      const { error: queueError } = await db.from("router_commands").insert({
+        router_key: "rb3011-main", command: "customer_delete",
+        payload: { customer_id: customer.id, username: customer.username, service_type: customer.service_type },
+      });
+      if (queueError) return fail("command_queue_failed: " + queueError.message, 503);
+      await db.from("isp_customers").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", id);
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_delete_queued", details: { customer_id: id, username: customer.username, service_type: customer.service_type } });
+      return NextResponse.json({ ok: true, message: "Eliminación enviada al MikroTik. El registro se borrará solo después de la confirmación del router." });
+    }
+
     if (body.action === "set_customer_status") {
       const status = String(body.status || "");
       if (!["active", "suspended"].includes(status)) return fail("invalid_status");
