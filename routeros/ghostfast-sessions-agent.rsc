@@ -34,7 +34,7 @@
 
   :local pppoeJson "["
   :local pppoeFirst true
-  :foreach sid in=[/ppp active find] do={
+  :foreach sid in=[/ppp active find where service="pppoe"] do={
     :local username [/ppp active get $sid name]
     :local ip [/ppp active get $sid address]
     :local caller [/ppp active get $sid caller-id]
