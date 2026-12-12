@@ -36,7 +36,21 @@ export async function POST(req: NextRequest) {
       if ((burstDownload != null && (!Number.isFinite(burstDownload) || burstDownload < download)) || (burstUpload != null && (!Number.isFinite(burstUpload) || burstUpload < upload))) return fail("invalid_burst");
       const { data, error } = await db.from("isp_plans").insert({ name, download_mbps: download, upload_mbps: upload, burst_download_mbps: burstDownload, burst_upload_mbps: burstUpload, price, active: true }).select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,price,active").single();
       if (error) return fail(error.message, 409);
-      return NextResponse.json({ ok: true, plan: data });
+      const profileName = "gfs_" + data.id.replace(/-/g, "").slice(0, 12);
+      const burst = burstDownload != null && burstUpload != null
+        ? ` ${burstUpload}M/${burstDownload}M ${upload}M/${download}M 10s/10s`
+        : "";
+      const rateLimit = `${upload}M/${download}M${burst}`;
+      const { error: queueError } = await db.from("router_commands").insert([
+        { router_key: "rb3011-main", command: "plan_profile_create", payload: { plan_id: data.id, plan_name: name, service_type: "pppoe", profile_name: profileName, rate_limit: rateLimit } },
+        { router_key: "rb3011-main", command: "plan_profile_create", payload: { plan_id: data.id, plan_name: name, service_type: "hotspot", profile_name: profileName, rate_limit: rateLimit } },
+      ]);
+      if (queueError) {
+        await db.from("isp_plans").delete().eq("id", data.id);
+        return fail("plan_sync_queue_failed: " + queueError.message, 503);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "plan_profiles_queued", details: { plan_id: data.id, profile_name: profileName, rate_limit: rateLimit } });
+      return NextResponse.json({ ok: true, plan: data, message: "Plan guardado; perfiles Hotspot y PPPoE enviados al MikroTik." });
     }
 
     if (body.action === "set_plan_active") {
