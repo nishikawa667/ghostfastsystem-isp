@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       const rateLimit = `${uploadRate}M/${downloadRate}M${burst}`;
       const { error: commandError } = await db.from("router_commands").insert({
         router_key: "rb3011-main", command: "customer_create",
-        payload: { customer_id: customer.id, service_type: serviceType, username, password, profile_name: profileName, rate_limit: rateLimit, comment: fullName },
+        payload: { customer_id: customer.id, service_type: serviceType, username, password_secret: encrypted, profile_name: profileName, rate_limit: rateLimit, comment: fullName },
       });
       if (commandError) {
         await db.from("isp_customers").delete().eq("id", customer.id);
