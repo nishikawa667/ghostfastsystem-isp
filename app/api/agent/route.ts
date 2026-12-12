@@ -115,17 +115,11 @@ export async function POST(req: NextRequest) {
       lines.push([
         "{",
         "  :global gfsAgentToken",
-        "  :local gfsFailed false",
-        "  :onerror gfsError in={",
+        "  :do {",
         "    " + routerCommand,
-        "  } do={",
-        "    :set gfsFailed true",
-        "    :log error (\"GhostFast: fallo al ejecutar orden: \" . $gfsError)",
-        "  }",
-        "  :if ($gfsFailed = true) do={",
-        "    " + acknowledge(failedBody),
-        "  } else={",
         "    " + acknowledge(doneBody),
+        "  } on-error={",
+        "    " + acknowledge(failedBody),
         "  }",
         "}"
       ].join("\n"));
