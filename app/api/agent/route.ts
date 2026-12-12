@@ -1,50 +1,64 @@
-import {NextRequest,NextResponse} from "next/server";
-import {supabase} from "@/lib/supabase";
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 
-export const dynamic="force-dynamic";
+export const dynamic = "force-dynamic";
 
-function authorized(req:NextRequest){
-  const token=process.env.GHOSTFAST_AGENT_TOKEN;
-  return !!token && req.headers.get("authorization")==="Bearer "+token;
+function getAgentConfig() {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const token = process.env.GHOSTFAST_AGENT_TOKEN;
+  if (!url || !anonKey || !token) return null;
+  const db = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  return { db, token };
 }
 
-export async function POST(req:NextRequest){
-  if(!authorized(req)) return NextResponse.json({error:"unauthorized"},{status:401});
-  try{
-    const body=await req.json();
-    const token=process.env.GHOSTFAST_AGENT_TOKEN!;
-    const payload={
-      router_key:String(body.router_key||"rb3011-main"),
-      identity:body.identity??null,
-      version:body.version??null,
-      uptime:body.uptime??null,
-      cpu:Number(body.cpu||0),
-      memory_free:Number(body.memory_free||0),
-      interfaces:Array.isArray(body.interfaces)?body.interfaces:[]
+function authorized(req: NextRequest, token: string) {
+  return req.headers.get("authorization") === `Bearer ${token}`;
+}
+
+export async function POST(req: NextRequest) {
+  const config = getAgentConfig();
+  if (!config) return NextResponse.json({ error: "agent_not_configured" }, { status: 503 });
+  if (!authorized(req, config.token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  try {
+    const body = await req.json();
+    const payload = {
+      router_key: String(body.router_key || "rb3011-main"),
+      identity: body.identity == null ? null : String(body.identity),
+      version: body.version == null ? null : String(body.version),
+      uptime: body.uptime == null ? null : String(body.uptime),
+      cpu: Math.max(0, Math.min(100, Number(body.cpu) || 0)),
+      memory_free: Math.max(0, Number(body.memory_free) || 0),
+      interfaces: Array.isArray(body.interfaces) ? body.interfaces : [],
     };
-    const {data,error}=await supabase.rpc("agent_heartbeat",{p_token:token,p_payload:payload});
-    if(error) throw error;
-    return NextResponse.json(data??{ok:true,commands:[]});
-  }catch(e){
-    const message=e instanceof Error?e.message:"agent_error";
-    const status=message.toLowerCase().includes("unauthorized")?401:500;
-    return NextResponse.json({error:status===401?"unauthorized":"agent_error"},{status});
+    const { data, error } = await config.db.rpc("agent_heartbeat", { p_token: config.token, p_payload: payload });
+    if (error) {
+      console.error("AGENT_HEARTBEAT_RPC_FAILED", error.code, error.message);
+      return NextResponse.json({ error: "heartbeat_failed" }, { status: 503 });
+    }
+    return NextResponse.json(data ?? { ok: true, commands: [] });
+  } catch (error) {
+    console.error("AGENT_HEARTBEAT_INVALID_REQUEST", error instanceof Error ? error.message : "unknown");
+    return NextResponse.json({ error: "invalid_request" }, { status: 400 });
   }
 }
 
-export async function PATCH(req:NextRequest){
-  if(!authorized(req)) return NextResponse.json({error:"unauthorized"},{status:401});
-  try{
-    const b=await req.json();
-    const {data,error}=await supabase.rpc("agent_complete_command",{
-      p_token:process.env.GHOSTFAST_AGENT_TOKEN!,
-      p_id:b.id,
-      p_status:b.status==="done"?"done":"failed",
-      p_result:b.result??null
+export async function PATCH(req: NextRequest) {
+  const config = getAgentConfig();
+  if (!config) return NextResponse.json({ error: "agent_not_configured" }, { status: 503 });
+  if (!authorized(req, config.token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  try {
+    const body = await req.json();
+    const { data, error } = await config.db.rpc("agent_complete_command", {
+      p_token: config.token, p_id: body.id,
+      p_status: body.status === "done" ? "done" : "failed", p_result: body.result ?? null,
     });
-    if(error) throw error;
-    return NextResponse.json(data??{ok:true});
-  }catch{
-    return NextResponse.json({error:"update_failed"},{status:500});
+    if (error) {
+      console.error("AGENT_COMMAND_RPC_FAILED", error.code, error.message);
+      return NextResponse.json({ error: "command_update_failed" }, { status: 503 });
+    }
+    return NextResponse.json(data ?? { ok: true });
+  } catch {
+    return NextResponse.json({ error: "invalid_request" }, { status: 400 });
   }
 }
