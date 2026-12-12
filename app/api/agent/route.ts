@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const payload = {
       router_key: String(body.router_key || "rb3011-main"),
+      agent_version: String(body.agent_version || "1"),
       identity: body.identity == null ? null : String(body.identity),
       version: body.version == null ? null : String(body.version),
       uptime: body.uptime == null ? null : String(body.uptime),
