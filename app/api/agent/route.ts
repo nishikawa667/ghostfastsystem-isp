@@ -17,6 +17,16 @@ function authorized(req: NextRequest, token: string) {
   return req.headers.get("authorization") === `Bearer ${token}`;
 }
 
+// RouterOS 6 parses the heartbeat response as a script. Never return JSON errors
+// to that caller: return a script that fails explicitly and is caught by on-error.
+function agentScriptError(code: string) {
+  const safe = code.replace(/[^a-z0-9_]/gi, "_");
+  return new NextResponse(`:log error "GhostFast API: ${safe}"\\n:error "${safe}"`, {
+    status: 200,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
 async function completeCommand(config: NonNullable<ReturnType<typeof getAgentConfig>>, body: any) {
   if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id)) {
     return NextResponse.json({ error: "invalid_command_id" }, { status: 400 });
@@ -36,8 +46,8 @@ async function completeCommand(config: NonNullable<ReturnType<typeof getAgentCon
 
 export async function POST(req: NextRequest) {
   const config = getAgentConfig();
-  if (!config) return NextResponse.json({ error: "agent_not_configured" }, { status: 503 });
-  if (!authorized(req, config.token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!config) return agentScriptError("agent_not_configured");
+  if (!authorized(req, config.token)) return agentScriptError("unauthorized");
   try {
     const body = await req.json();
 
@@ -59,7 +69,7 @@ export async function POST(req: NextRequest) {
     const { data, error } = await config.db.rpc("agent_heartbeat", { p_token: config.token, p_payload: payload });
     if (error) {
       console.error("AGENT_HEARTBEAT_RPC_FAILED", error.code, error.message);
-      return NextResponse.json({ error: "heartbeat_failed" }, { status: 503 });
+      return agentScriptError("heartbeat_failed");
     }
     const response = data ?? { ok: true, commands: [] };
     const commands = Array.isArray(response.commands) ? response.commands : [];
@@ -127,7 +137,7 @@ export async function POST(req: NextRequest) {
     return new NextResponse(lines.join("\n"), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("AGENT_HEARTBEAT_INVALID_REQUEST", error instanceof Error ? error.message : "unknown");
-    return NextResponse.json({ error: "invalid_request" }, { status: 400 });
+    return agentScriptError("invalid_request");
   }
 }
 
