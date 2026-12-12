@@ -56,7 +56,17 @@ export async function POST(req: NextRequest) {
       return await completeCommand(config, body);
     }
 
-    const payload = {
+    const normalizeSessions = (items: unknown[], kind: "hotspot" | "pppoe") =>
+      items.slice(0, 2000).flatMap((item: any) => {
+        if (!item || typeof item !== "object") return [];
+        const username = String(item.username ?? item.user ?? item.name ?? "").trim().slice(0, 64);
+        if (!username) return [];
+        const ip = String(item.ip_address ?? item.address ?? "").trim().slice(0, 64);
+        const uptime = String(item.uptime ?? "").trim().slice(0, 40);
+        const mac = String(item.mac_address ?? item["mac-address"] ?? item.caller_id ?? item["caller-id"] ?? "").trim().slice(0, 64);
+        return [{ username, ip_address: ip || null, uptime: uptime || null, mac_address: mac || null, service_type: kind }];
+      });
+    const payload: Record<string, unknown> = {
       router_key: String(body.router_key || "rb3011-main"),
       agent_version: String(body.agent_version || "1"),
       identity: body.identity == null ? null : String(body.identity),
@@ -66,6 +76,12 @@ export async function POST(req: NextRequest) {
       memory_free: Math.max(0, Number(body.memory_free) || 0),
       interfaces: Array.isArray(body.interfaces) ? body.interfaces : [],
     };
+    // Preserve the last known snapshot until the RouterOS agent sends both
+    // session arrays. Never interpret a missing field as an empty session list.
+    if (Array.isArray(body.active_hotspot_sessions) && Array.isArray(body.active_pppoe_sessions)) {
+      payload.active_hotspot_sessions = normalizeSessions(body.active_hotspot_sessions, "hotspot");
+      payload.active_pppoe_sessions = normalizeSessions(body.active_pppoe_sessions, "pppoe");
+    }
     const { data, error } = await config.db.rpc("agent_heartbeat", { p_token: config.token, p_payload: payload });
     if (error) {
       console.error("AGENT_HEARTBEAT_RPC_FAILED", error.code, error.message);
