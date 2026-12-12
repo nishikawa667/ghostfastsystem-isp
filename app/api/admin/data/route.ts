@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
       if (error || !customer) return fail("customer_not_found", 404);
       const { error: qError } = await db.from("router_commands").insert({
         router_key: "rb3011-main", command: "customer_status",
-        payload: { username: customer.username, service_type: customer.service_type, disabled: status === "suspended" },
+        payload: { customer_id: customer.id, username: customer.username, service_type: customer.service_type, disabled: status === "suspended" },
       });
       if (qError) return fail("command_queue_failed", 503);
       await db.from("isp_customers").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", body.id);
