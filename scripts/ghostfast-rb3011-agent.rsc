@@ -26,11 +26,11 @@
         :local ifType [/interface get $i type]
         :local ifRunning [/interface get $i running]
         :local ifDisabled [/interface get $i disabled]
-        :set interfacesJson ($interfacesJson . $separator . "{\\"name\\":\\"" . $ifName . "\\",\\"type\\":\\"" . $ifType . "\\",\\"running\\":" . $ifRunning . ",\\"disabled\\":" . $ifDisabled . "}")
+        :set interfacesJson ($interfacesJson . $separator . "{\"name\":\"" . $ifName . "\",\"type\":\"" . $ifType . "\",\"running\":" . $ifRunning . ",\"disabled\":" . $ifDisabled . "}")
         :set separator ","
     }
     :set interfacesJson ($interfacesJson . "]")
-    :local payload ("{\\"router_key\\":\\"rb3011-main\\",\\"agent_version\\":\\"2\\",\\"identity\\":\\"" . $identity . "\\",\\"version\\":\\"" . $version . "\\",\\"uptime\\":\\"" . $uptime . "\\",\\"cpu\\":" . $cpu . ",\\"memory_free\\":" . $memoryFree . ",\\"interfaces\\":" . $interfacesJson . "}")
+    :local payload ("{\"router_key\":\"rb3011-main\",\"agent_version\":\"2\",\"identity\":\"" . $identity . "\",\"version\":\"" . $version . "\",\"uptime\":\"" . $uptime . "\",\"cpu\":" . $cpu . ",\"memory_free\":" . $memoryFree . ",\"interfaces\":" . $interfacesJson . "}")
 
     :do {
         :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=no]
