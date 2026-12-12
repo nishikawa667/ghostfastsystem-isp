@@ -3,11 +3,12 @@ create extension if not exists pgcrypto;
 create table if not exists public.routers (
  id uuid primary key default gen_random_uuid(), router_key text not null unique,
  identity text, version text, uptime text, cpu integer not null default 0,
- memory_free bigint not null default 0, interfaces jsonb not null default '[]'::jsonb,
+ memory_free bigint not null default 0, interfaces jsonb not null default '[]'::jsonb, agent_version text,
  online boolean not null default false, is_primary boolean not null default false,
  last_seen timestamptz, created_at timestamptz not null default now(),
  updated_at timestamptz not null default now()
 );
+alter table public.routers add column if not exists agent_version text;
 create unique index if not exists routers_one_primary on public.routers(is_primary) where is_primary=true;
 create table if not exists public.router_commands (
  id uuid primary key default gen_random_uuid(), router_key text not null references public.routers(router_key) on update cascade on delete cascade,
