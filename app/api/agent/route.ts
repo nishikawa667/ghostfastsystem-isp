@@ -39,20 +39,61 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "heartbeat_failed" }, { status: 503 });
     }
     const response = data ?? { ok: true, commands: [] };
-    if (Array.isArray(response.commands)) {
-      response.commands = response.commands.map((item: any) => {
-        if (item.command !== "customer_create" || !item.payload?.password_secret) return item;
-        return {
-          ...item,
-          payload: {
-            ...item.payload,
-            password: decryptSubscriberPassword(String(item.payload.password_secret)),
-            password_secret: undefined,
-          },
-        };
-      });
+    const commands = Array.isArray(response.commands) ? response.commands : [];
+    const quoteRos = (value: unknown) => '"' + String(value ?? "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\$/g, "\\$")
+      .replace(/[\r\n]/g, " ") + '"';
+    const lines: string[] = [];
+    if (commands.length === 0) {
+      lines.push(':log info "GhostFast: heartbeat correcto; sin comandos pendientes"');
     }
-    return NextResponse.json(response);
+    for (const item of commands) {
+      const id = String(item.id || "");
+      const command = String(item.command || "");
+      const p = item.payload || {};
+      if (!/^[0-9a-f-]{36}$/i.test(id)) continue;
+      let routerCommand = "";
+      if (command === "customer_create") {
+        const username = quoteRos(p.username);
+        const password = quoteRos(decryptSubscriberPassword(String(p.password_secret || "")));
+        const profile = quoteRos(p.profile_name);
+        const rate = quoteRos(p.rate_limit);
+        const comment = quoteRos(p.comment);
+        if (p.service_type === "pppoe") {
+          routerCommand = ':local gfsProfile [/ppp profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ppp profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ppp profile set $gfsProfile rate-limit=' + rate + ' }; :local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ /ppp secret add name=' + username + ' password=' + password + ' service=pppoe profile=' + profile + ' comment=' + comment + ' } else={ /ppp secret set $gfsUser password=' + password + ' service=pppoe profile=' + profile + ' comment=' + comment + ' disabled=no }';
+        } else if (p.service_type === "hotspot") {
+          routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }; :local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ /ip hotspot user add name=' + username + ' password=' + password + ' profile=' + profile + ' comment=' + comment + ' } else={ /ip hotspot user set $gfsUser password=' + password + ' profile=' + profile + ' comment=' + comment + ' disabled=no }';
+        }
+      } else if (command === "customer_status") {
+        const username = quoteRos(p.username);
+        const disabled = p.disabled === true ? "yes" : "no";
+        if (p.service_type === "pppoe") routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; /ppp secret set $gfsUser disabled=' + disabled;
+        else if (p.service_type === "hotspot") routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; /ip hotspot user set $gfsUser disabled=' + disabled;
+      } else if (command === "interface_set_disabled") {
+        const name = String(p.name || "");
+        if (!/^[A-Za-z0-9_.-]{1,32}$/.test(name) || typeof p.disabled !== "boolean") continue;
+        const disabled = p.disabled ? "yes" : "no";
+        routerCommand = ':local gfsIf [/interface find where name=' + quoteRos(name) + ']; :if ([:len $gfsIf] != 1) do={ :error "interface_not_found_or_ambiguous" }; /interface set $gfsIf disabled=' + disabled;
+      }
+      if (!routerCommand) continue;
+      const doneBody = '{"id":"' + id + '","status":"done","result":{"ok":true}}';
+      const failedBody = '{"id":"' + id + '","status":"failed","result":{"ok":false,"message":"routeros_command_failed"}}';
+      const patch = (body: string) => '/tool fetch url="https://ghostfastsystem-isp-nishikawa667.vercel.app/api/agent" http-method=patch http-header-field=("Authorization: Bearer " . $gfsAgentToken . ",Content-Type: application/json") http-data=' + quoteRos(body) + ' keep-result=no check-certificate=no';
+      lines.push([
+        "{",
+        "  :global gfsAgentToken",
+        "  :do {",
+        "    " + routerCommand,
+        "    " + patch(doneBody),
+        "  } on-error={",
+        "    " + patch(failedBody),
+        "  }",
+        "}"
+      ].join("\n"));
+    }
+    return new NextResponse(lines.join("\n"), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("AGENT_HEARTBEAT_INVALID_REQUEST", error instanceof Error ? error.message : "unknown");
     return NextResponse.json({ error: "invalid_request" }, { status: 400 });
