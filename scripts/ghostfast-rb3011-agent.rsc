@@ -1,14 +1,16 @@
 # GhostFast ISP - Agente remoto seguro para MikroTik RB3011
-# RouterOS 6.49.19. Telemetria + ejecucion de acciones permitidas.
-# Reemplace __PEGAR_TOKEN_GHOSTFAST__ por el token vigente.
+# RouterOS 6.49.19. Telemetria + comandos permitidos.
+# No modifica la red durante la instalacion. Solo ejecuta ordenes creadas desde el panel.
 
-:local token "__PEGAR_TOKEN_GHOSTFAST__"
-:if ([:len $token] < 32) do={ :error "Configure el token GhostFast antes de instalar" }
+:global gfsAgentToken
+:if ([:len $gfsAgentToken] < 32) do={ :error "Configure gfsAgentToken antes de importar este agente" }
 
 /system script remove [find where name="ghostfast-agent-v2"]
+/system scheduler remove [find where name="ghostfast-agent-v2-scheduler"]
 
 /system script add name="ghostfast-agent-v2" policy=ftp,read,write,test source={
-    :local token "__PEGAR_TOKEN_GHOSTFAST__"
+    :global gfsAgentToken
+    :local token $gfsAgentToken
     :local endpoint "https://ghostfastsystem-isp-nishikawa667.vercel.app/api/agent"
     :local identity [/system identity get name]
     :local version [/system resource get version]
@@ -18,11 +20,11 @@
 
     :local interfacesJson "["
     :local separator ""
-    :foreach item in=[/interface print as-value] do={
-        :local ifName ($item->"name")
-        :local ifType ($item->"type")
-        :local ifRunning ($item->"running")
-        :local ifDisabled ($item->"disabled")
+    :foreach i in=[/interface find] do={
+        :local ifName [/interface get $i name]
+        :local ifType [/interface get $i type]
+        :local ifRunning [/interface get $i running]
+        :local ifDisabled [/interface get $i disabled]
         :set interfacesJson ($interfacesJson . $separator . "{\"name\":\"" . $ifName . "\",\"type\":\"" . $ifType . "\",\"running\":" . $ifRunning . ",\"disabled\":" . $ifDisabled . "}")
         :set separator ","
     }
@@ -30,14 +32,16 @@
     :local payload ("{\"router_key\":\"rb3011-main\",\"agent_version\":\"2\",\"identity\":\"" . $identity . "\",\"version\":\"" . $version . "\",\"uptime\":\"" . $uptime . "\",\"cpu\":" . $cpu . ",\"memory_free\":" . $memoryFree . ",\"interfaces\":" . $interfacesJson . "}")
 
     :do {
-        :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=yes]
-        :local parsed [:deserialize from=json ($response->"data")]
+        :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=no]
+        :local responseBody ($response->"data")
+        :local parsed [:deserialize from=json $responseBody]
 
         :foreach cmd in=($parsed->"commands") do={
             :local commandId ($cmd->"id")
             :local commandName ($cmd->"command")
             :local p ($cmd->"payload")
             :local failed false
+            :local resultMessage "ok"
 
             :do {
                 :if ($commandName = "customer_create") do={
@@ -48,7 +52,6 @@
                     :local rateLimit ($p->"rate_limit")
                     :local comment ($p->"comment")
                     :if (($username = "") || ($password = "") || ($profileName = "")) do={ :error "missing_customer_fields" }
-
                     :if ($serviceType = "pppoe") do={
                         :local profileIds [/ppp profile find where name=$profileName]
                         :if ([:len $profileIds] = 0) do={ /ppp profile add name=$profileName rate-limit=$rateLimit } else={ /ppp profile set $profileIds rate-limit=$rateLimit }
@@ -78,7 +81,17 @@
                                 /ip hotspot user set $userIds disabled=$disabled
                             } else={ :error "unsupported_service_type" }
                         }
-                    } else={ :error "unsupported_command" }
+                    } else={
+                        :if ($commandName = "interface_set_disabled") do={
+                            :local ifName ($p->"name")
+                            :local disabled ($p->"disabled")
+                            :if (($ifName = "") || ([:typeof $disabled] != "bool")) do={ :error "invalid_interface_request" }
+                            :local ifIds [/interface find where name=$ifName]
+                            :if ([:len $ifIds] != 1) do={ :error "interface_not_found_or_ambiguous" }
+                            /interface set $ifIds disabled=$disabled
+                            :set resultMessage "interface_updated"
+                        } else={ :error "unsupported_command" }
+                    }
                 }
             } on-error={ :set failed true }
 
@@ -91,16 +104,15 @@
             :local completionPayload ("{\"id\":\"" . $commandId . "\",\"status\":\"" . $completionStatus . "\",\"result\":" . $completionResult . "}")
             :do {
                 /tool fetch url=$endpoint http-method=patch http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$completionPayload keep-result=no check-certificate=no
-            } on-error={
-                :log error ("GhostFast: no se pudo confirmar comando " . $commandId)
-            }
+            } on-error={ :log error ("GhostFast: no se pudo confirmar comando " . $commandId) }
         }
-        /system scheduler disable [find where name="ghostfast-agent-scheduler"]
-        :log info ("GhostFast: agente v2 activo; scheduler anterior desactivado - " . $identity)
+        :log info ("GhostFast: agente v2 heartbeat correcto - " . $identity)
     } on-error={
         :log error "GhostFast: fallo de heartbeat o lectura de comandos"
     }
 }
 
+/system scheduler disable [find where name="ghostfast-agent-scheduler"]
+/system scheduler disable [find where name="gfs-isp-agent-scheduler"]
 /system scheduler add name="ghostfast-agent-v2-scheduler" start-time=startup interval=30s on-event="/system script run ghostfast-agent-v2" policy=ftp,read,write,test
 /system script run ghostfast-agent-v2
