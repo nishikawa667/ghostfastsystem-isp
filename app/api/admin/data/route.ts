@@ -96,6 +96,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, message: "Cambio enviado a la cola del MikroTik." });
     }
 
+    if (body.action === "set_interface_disabled") {
+      const name = String(body.name || "").trim();
+      if (!/^[A-Za-z0-9_.-]{1,32}$/.test(name) || typeof body.disabled !== "boolean") return fail("invalid_interface");
+      const { data: router, error: routerError } = await db.from("routers")
+        .select("online,agent_version").eq("router_key", "rb3011-main").maybeSingle();
+      if (routerError || !router?.online) return fail("router_offline", 409);
+      if (router.agent_version !== "2") return fail("agent_v2_required", 409);
+      const { error: queueError } = await db.from("router_commands").insert({
+        router_key: "rb3011-main",
+        command: "interface_set_disabled",
+        payload: { name, disabled: body.disabled },
+      });
+      if (queueError) return fail("command_queue_failed", 503);
+      await db.from("router_audit").insert({
+        router_key: "rb3011-main", actor: "admin",
+        action: "interface_set_disabled_queued",
+        details: { name, disabled: body.disabled },
+      });
+      return NextResponse.json({ ok: true, message: "Cambio enviado al MikroTik; esperando confirmación." });
+    }
+
     return fail("unknown_action");
   } catch (error) {
     return fail(error instanceof Error ? error.message : "admin_operation_failed", 500);
