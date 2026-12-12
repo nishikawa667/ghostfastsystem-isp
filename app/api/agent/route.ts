@@ -1,3 +1,4 @@
+import { decryptSubscriberPassword } from "@/lib/admin-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -36,7 +37,21 @@ export async function POST(req: NextRequest) {
       console.error("AGENT_HEARTBEAT_RPC_FAILED", error.code, error.message);
       return NextResponse.json({ error: "heartbeat_failed" }, { status: 503 });
     }
-    return NextResponse.json(data ?? { ok: true, commands: [] });
+    const response = data ?? { ok: true, commands: [] };
+    if (Array.isArray(response.commands)) {
+      response.commands = response.commands.map((item: any) => {
+        if (item.command !== "customer_create" || !item.payload?.password_secret) return item;
+        return {
+          ...item,
+          payload: {
+            ...item.payload,
+            password: decryptSubscriberPassword(String(item.payload.password_secret)),
+            password_secret: undefined,
+          },
+        };
+      });
+    }
+    return NextResponse.json(response);
   } catch (error) {
     console.error("AGENT_HEARTBEAT_INVALID_REQUEST", error instanceof Error ? error.message : "unknown");
     return NextResponse.json({ error: "invalid_request" }, { status: 400 });
