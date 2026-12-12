@@ -5,7 +5,6 @@
 :local token "__PEGAR_TOKEN_GHOSTFAST__"
 :if ([:len $token] < 32) do={ :error "Configure el token GhostFast antes de instalar" }
 
-/system scheduler disable [find where name="ghostfast-agent-scheduler"]
 /system script remove [find where name="ghostfast-agent-v2"]
 
 /system script add name="ghostfast-agent-v2" policy=ftp,read,write,test source={
@@ -31,7 +30,7 @@
     :local payload ("{\"router_key\":\"rb3011-main\",\"identity\":\"" . $identity . "\",\"version\":\"" . $version . "\",\"uptime\":\"" . $uptime . "\",\"cpu\":" . $cpu . ",\"memory_free\":" . $memoryFree . ",\"interfaces\":" . $interfacesJson . "}")
 
     :do {
-        :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=no]
+        :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=yes]
         :local parsed [:deserialize from=json ($response->"data")]
 
         :foreach cmd in=($parsed->"commands") do={
