@@ -1,0 +1,103 @@
+import { NextRequest, NextResponse } from "next/server";
+import { adminDb, encryptSubscriberPassword, isAdmin } from "@/lib/admin-auth";
+
+export const dynamic = "force-dynamic";
+
+function fail(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
+
+export async function GET(req: NextRequest) {
+  if (!isAdmin(req)) return fail("unauthorized", 401);
+  try {
+    const db = adminDb();
+    const [plans, customers, commands, router] = await Promise.all([
+      db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,price,active,created_at").order("created_at", { ascending: false }),
+      db.from("isp_customers").select("id,full_name,document_number,phone,service_type,username,ip_address,mac_address,plan_id,status,expires_at,notes,created_at,updated_at").order("created_at", { ascending: false }),
+      db.from("router_commands").select("id,command,status,result,created_at,completed_at").eq("router_key", "rb3011-main").order("created_at", { ascending: false }).limit(30),
+      db.from("routers").select("online,last_seen,identity,version").eq("router_key", "rb3011-main").maybeSingle(),
+    ]);
+    const error = plans.error || customers.error || commands.error || router.error;
+    if (error) return fail(error.message, 503);
+    return NextResponse.json({ plans: plans.data || [], customers: customers.data || [], commands: commands.data || [], router: router.data || null });
+  } catch { return fail("admin_data_failed", 503); }
+}
+
+export async function POST(req: NextRequest) {
+  if (!isAdmin(req)) return fail("unauthorized", 401);
+  try {
+    const body = await req.json();
+    const db = adminDb();
+
+    if (body.action === "create_plan") {
+      const name = String(body.name || "").trim().slice(0, 48);
+      const download = Number(body.download_mbps), upload = Number(body.upload_mbps), price = Number(body.price || 0);
+      const burstDownload = body.burst_download_mbps == null || body.burst_download_mbps === "" ? null : Number(body.burst_download_mbps);
+      const burstUpload = body.burst_upload_mbps == null || body.burst_upload_mbps === "" ? null : Number(body.burst_upload_mbps);
+      if (!name || !Number.isFinite(download) || !Number.isFinite(upload) || download <= 0 || upload <= 0 || !Number.isFinite(price) || price < 0) return fail("invalid_plan");
+      if ((burstDownload != null && (!Number.isFinite(burstDownload) || burstDownload < download)) || (burstUpload != null && (!Number.isFinite(burstUpload) || burstUpload < upload))) return fail("invalid_burst");
+      const { data, error } = await db.from("isp_plans").insert({ name, download_mbps: download, upload_mbps: upload, burst_download_mbps: burstDownload, burst_upload_mbps: burstUpload, price, active: true }).select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,price,active").single();
+      if (error) return fail(error.message, 409);
+      return NextResponse.json({ ok: true, plan: data });
+    }
+
+    if (body.action === "set_plan_active") {
+      const { error } = await db.from("isp_plans").update({ active: !!body.active }).eq("id", body.id);
+      if (error) return fail(error.message, 409);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === "create_customer") {
+      const fullName = String(body.full_name || "").trim().slice(0, 100);
+      const username = String(body.username || "").trim().slice(0, 64);
+      const password = String(body.password || "");
+      const serviceType = String(body.service_type || "");
+      const planId = String(body.plan_id || "");
+      if (!fullName || !/^[A-Za-z0-9_.@-]{3,64}$/.test(username) || password.length < 8 || password.length > 64 || !["hotspot", "pppoe"].includes(serviceType) || !planId) return fail("invalid_customer");
+      const { data: plan, error: planError } = await db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,active").eq("id", planId).single();
+      if (planError || !plan || !plan.active) return fail("plan_not_available", 409);
+      const encrypted = encryptSubscriberPassword(password);
+      const { data: customer, error: customerError } = await db.from("isp_customers").insert({
+        full_name: fullName, document_number: body.document_number ? String(body.document_number).slice(0, 40) : null,
+        phone: body.phone ? String(body.phone).slice(0, 40) : null, service_type: serviceType,
+        username, password_secret: encrypted, plan_id: planId, status: "pending",
+        notes: body.notes ? String(body.notes).slice(0, 500) : null,
+      }).select("id,full_name,service_type,username,plan_id,status").single();
+      if (customerError) return fail(customerError.message, 409);
+      const profileName = "gfs_" + plan.id.replace(/-/g, "").slice(0, 12);
+      const uploadRate = Number(plan.upload_mbps);
+      const downloadRate = Number(plan.download_mbps);
+      const burst = plan.burst_download_mbps && plan.burst_upload_mbps
+        ? ` ${Number(plan.burst_upload_mbps)}M/${Number(plan.burst_download_mbps)}M ${uploadRate}M/${downloadRate}M 10s/10s`
+        : "";
+      const rateLimit = `${uploadRate}M/${downloadRate}M${burst}`;
+      const { error: commandError } = await db.from("router_commands").insert({
+        router_key: "rb3011-main", command: "customer_create",
+        payload: { customer_id: customer.id, service_type: serviceType, username, password, profile_name: profileName, rate_limit: rateLimit, comment: fullName },
+      });
+      if (commandError) {
+        await db.from("isp_customers").delete().eq("id", customer.id);
+        return fail("command_queue_failed: " + commandError.message, 503);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_create_queued", details: { customer_id: customer.id, username, service_type: serviceType, plan_id: planId } });
+      return NextResponse.json({ ok: true, customer, message: "Cliente guardado; esperando confirmación del MikroTik." });
+    }
+
+    if (body.action === "set_customer_status") {
+      const status = String(body.status || "");
+      if (!["active", "suspended"].includes(status)) return fail("invalid_status");
+      const { data: customer, error } = await db.from("isp_customers").select("id,username,service_type").eq("id", body.id).single();
+      if (error || !customer) return fail("customer_not_found", 404);
+      const { error: qError } = await db.from("router_commands").insert({
+        router_key: "rb3011-main", command: "customer_status",
+        payload: { username: customer.username, service_type: customer.service_type, disabled: status === "suspended" },
+      });
+      if (qError) return fail("command_queue_failed", 503);
+      await db.from("isp_customers").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", body.id);
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_status_queued", details: { customer_id: customer.id, requested_status: status } });
+      return NextResponse.json({ ok: true, message: "Cambio enviado a la cola del MikroTik." });
+    }
+
+    return fail("unknown_action");
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "admin_operation_failed", 500);
+  }
+}
