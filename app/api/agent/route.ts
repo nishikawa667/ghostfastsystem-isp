@@ -31,6 +31,8 @@ async function completeCommand(config: NonNullable<ReturnType<typeof getAgentCon
   if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id)) {
     return NextResponse.json({ error: "invalid_command_id" }, { status: 400 });
   }
+  const { data: queued } = await config.db.from("router_commands")
+    .select("command,payload").eq("id", body.id).maybeSingle();
   const { data, error } = await config.db.rpc("agent_complete_command", {
     p_token: config.token,
     p_id: body.id,
@@ -40,6 +42,16 @@ async function completeCommand(config: NonNullable<ReturnType<typeof getAgentCon
   if (error) {
     console.error("AGENT_COMMAND_RPC_FAILED", error.code, error.message);
     return NextResponse.json({ error: "command_update_failed" }, { status: 503 });
+  }
+  if (body.status === "done" && queued?.command === "customer_delete") {
+    const customerId = String(queued.payload?.customer_id || "");
+    if (customerId) {
+      const { error: deleteError } = await config.db.from("isp_customers").delete().eq("id", customerId);
+      if (deleteError) {
+        console.error("CUSTOMER_DELETE_DB_FAILED", deleteError.message);
+        return NextResponse.json({ error: "customer_removed_from_router_but_db_cleanup_failed" }, { status: 503 });
+      }
+    }
   }
   return NextResponse.json(data ?? { ok: true });
 }
@@ -107,6 +119,22 @@ export async function POST(req: NextRequest) {
         } else if (p.service_type === "hotspot") {
           routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }';
         }
+      } else if (command === "customer_update") {
+        const username = quoteRos(p.username);
+        const oldUsername = quoteRos(p.old_username || p.username);
+        const profile = quoteRos(p.profile_name);
+        const rate = quoteRos(p.rate_limit);
+        const comment = quoteRos(p.comment);
+        const password = p.password_secret ? quoteRos(decryptSubscriberPassword(String(p.password_secret))) : null;
+        if (p.service_type === "pppoe") {
+          routerCommand = ':local gfsProfile [/ppp profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ppp profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ppp profile set $gfsProfile rate-limit=' + rate + ' }; :local gfsUser [/ppp secret find where name=' + oldUsername + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; /ppp secret set $gfsUser name=' + username + ' profile=' + profile + ' comment=' + comment + (password ? ' password=' + password : '') + ' disabled=no';
+        } else if (p.service_type === "hotspot") {
+          routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }; :local gfsUser [/ip hotspot user find where name=' + oldUsername + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; /ip hotspot user set $gfsUser name=' + username + ' profile=' + profile + ' comment=' + comment + (password ? ' password=' + password : '') + ' disabled=no';
+        }
+      } else if (command === "customer_delete") {
+        const username = quoteRos(p.username);
+        if (p.service_type === "pppoe") routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ppp secret remove $gfsUser }';
+        else if (p.service_type === "hotspot") routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] > 0) do={ /ip hotspot user remove $gfsUser }';
       } else if (command === "customer_status") {
         const username = quoteRos(p.username);
         const disabled = p.disabled === true ? "yes" : "no";
