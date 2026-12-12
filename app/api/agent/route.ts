@@ -17,12 +17,35 @@ function authorized(req: NextRequest, token: string) {
   return req.headers.get("authorization") === `Bearer ${token}`;
 }
 
+async function completeCommand(config: NonNullable<ReturnType<typeof getAgentConfig>>, body: any) {
+  if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id)) {
+    return NextResponse.json({ error: "invalid_command_id" }, { status: 400 });
+  }
+  const { data, error } = await config.db.rpc("agent_complete_command", {
+    p_token: config.token,
+    p_id: body.id,
+    p_status: body.status === "done" ? "done" : "failed",
+    p_result: body.result ?? null,
+  });
+  if (error) {
+    console.error("AGENT_COMMAND_RPC_FAILED", error.code, error.message);
+    return NextResponse.json({ error: "command_update_failed" }, { status: 503 });
+  }
+  return NextResponse.json(data ?? { ok: true });
+}
+
 export async function POST(req: NextRequest) {
   const config = getAgentConfig();
   if (!config) return NextResponse.json({ error: "agent_not_configured" }, { status: 503 });
   if (!authorized(req, config.token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   try {
     const body = await req.json();
+
+    // RouterOS 6 fetch compatibility: command acknowledgements use POST, not PATCH.
+    if (body.action === "complete_command") {
+      return await completeCommand(config, body);
+    }
+
     const payload = {
       router_key: String(body.router_key || "rb3011-main"),
       agent_version: String(body.agent_version || "1"),
@@ -86,17 +109,17 @@ export async function POST(req: NextRequest) {
         routerCommand = ':local gfsIf [/interface find where name=' + quoteRos(name) + ']; :if ([:len $gfsIf] != 1) do={ :error "interface_not_found_or_ambiguous" }; /interface set $gfsIf disabled=' + disabled;
       }
       if (!routerCommand) continue;
-      const doneBody = '{"id":"' + id + '","status":"done","result":{"ok":true}}';
-      const failedBody = '{"id":"' + id + '","status":"failed","result":{"ok":false,"message":"routeros_command_failed"}}';
-      const patch = (body: string) => '/tool fetch url="https://ghostfastsystem-isp-nishikawa667.vercel.app/api/agent" http-method=patch http-header-field=("Authorization: Bearer " . $gfsAgentToken . ",Content-Type: application/json") http-data=' + quoteRos(body) + ' keep-result=no check-certificate=no';
+      const doneBody = '{"action":"complete_command","id":"' + id + '","status":"done","result":{"ok":true}}';
+      const failedBody = '{"action":"complete_command","id":"' + id + '","status":"failed","result":{"ok":false,"message":"routeros_command_failed"}}';
+      const acknowledge = (body: string) => '/tool fetch url="https://ghostfastsystem-isp-nishikawa667.vercel.app/api/agent" http-method=post http-header-field=("Authorization: Bearer " . $gfsAgentToken . ",Content-Type: application/json") http-data=' + quoteRos(body) + ' keep-result=no check-certificate=no';
       lines.push([
         "{",
         "  :global gfsAgentToken",
         "  :do {",
         "    " + routerCommand,
-        "    " + patch(doneBody),
+        "    " + acknowledge(doneBody),
         "  } on-error={",
-        "    " + patch(failedBody),
+        "    " + acknowledge(failedBody),
         "  }",
         "}"
       ].join("\n"));
@@ -113,16 +136,7 @@ export async function PATCH(req: NextRequest) {
   if (!config) return NextResponse.json({ error: "agent_not_configured" }, { status: 503 });
   if (!authorized(req, config.token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   try {
-    const body = await req.json();
-    const { data, error } = await config.db.rpc("agent_complete_command", {
-      p_token: config.token, p_id: body.id,
-      p_status: body.status === "done" ? "done" : "failed", p_result: body.result ?? null,
-    });
-    if (error) {
-      console.error("AGENT_COMMAND_RPC_FAILED", error.code, error.message);
-      return NextResponse.json({ error: "command_update_failed" }, { status: 503 });
-    }
-    return NextResponse.json(data ?? { ok: true });
+    return await completeCommand(config, await req.json());
   } catch {
     return NextResponse.json({ error: "invalid_request" }, { status: 400 });
   }
