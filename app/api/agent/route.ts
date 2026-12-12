@@ -21,7 +21,7 @@ function authorized(req: NextRequest, token: string) {
 // to that caller: return a script that fails explicitly and is caught by on-error.
 function agentScriptError(code: string) {
   const safe = code.replace(/[^a-z0-9_]/gi, "_");
-  return new NextResponse(`:log error "GhostFast API: ${safe}"\\n:error "${safe}"`, {
+  return new NextResponse(`:log error "GhostFast API: ${safe}"\n:error "${safe}"`, {
     status: 200,
     headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
   });
