@@ -30,11 +30,11 @@
         :local ifType [/interface get $i type]
         :local ifRunning [/interface get $i running]
         :local ifDisabled [/interface get $i disabled]
-        :set interfacesJson ($interfacesJson . $separator . "{\\"name\\":\\"" . $ifName . "\\",\\"type\\":\\"" . $ifType . "\\",\\"running\\":" . $ifRunning . ",\\"disabled\\":" . $ifDisabled . "}")
+        :set interfacesJson ($interfacesJson . $separator . "{\"name\":\"" . $ifName . "\",\"type\":\"" . $ifType . "\",\"running\":" . $ifRunning . ",\"disabled\":" . $ifDisabled . "}")
         :set separator ","
     }
     :set interfacesJson ($interfacesJson . "]")
-    :local payload ("{\\"router_key\\":\\"rb3011-main\\",\\"agent_version\\":\\"2\\",\\"identity\\":\\"" . $identity . "\\",\\"version\\":\\"" . $version . "\\",\\"uptime\\":\\"" . $uptime . "\\",\\"cpu\\":" . $cpu . ",\\"memory_free\\":" . $memoryFree . ",\\"interfaces\\":" . $interfacesJson . "}")
+    :local payload ("{\"router_key\":\"rb3011-main\",\"agent_version\":\"2\",\"identity\":\"" . $identity . "\",\"version\":\"" . $version . "\",\"uptime\":\"" . $uptime . "\",\"cpu\":" . $cpu . ",\"memory_free\":" . $memoryFree . ",\"interfaces\":" . $interfacesJson . "}")
 
     :do {
         :local response [/tool fetch url=$endpoint http-method=post http-header-field=("Authorization: Bearer " . $token . ",Content-Type: application/json") http-data=$payload output=user as-value check-certificate=no]
@@ -53,8 +53,10 @@
 /system script run ghostfast-agent-v2
 
 :if ($gfsAgentV2Ok = true) do={
-    /system scheduler set [find where name="ghostfast-agent-scheduler"] disabled=yes
-    /system scheduler set [find where name="gfs-isp-agent-scheduler"] disabled=yes
+    :local old1 [/system scheduler find where name="ghostfast-agent-scheduler"]
+    :local old2 [/system scheduler find where name="gfs-isp-agent-scheduler"]
+    :if ([:len $old1] > 0) do={ /system scheduler set $old1 disabled=yes }
+    :if ([:len $old2] > 0) do={ /system scheduler set $old2 disabled=yes }
     /system scheduler add name="ghostfast-agent-v2-scheduler" start-time=startup interval=30s on-event="/system script run ghostfast-agent-v2" policy=ftp,read,write,test
     :log warning "GhostFast: v2 activo; scheduler anterior deshabilitado como respaldo"
 } else={
