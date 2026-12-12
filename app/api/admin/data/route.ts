@@ -148,9 +148,19 @@ export async function POST(req: NextRequest) {
         payload: { customer_id: customer.id, username: customer.username, service_type: customer.service_type },
       });
       if (queueError) return fail("command_queue_failed: " + queueError.message, 503);
-      await db.from("isp_customers").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", id);
-      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_delete_queued", details: { customer_id: id, username: customer.username, service_type: customer.service_type } });
-      return NextResponse.json({ ok: true, message: "Eliminación enviada al MikroTik. El registro se borrará solo después de la confirmación del router." });
+      // Remove the customer from GhostFast immediately. The queued command is
+      // independent of the customer row and survives while the router is offline.
+      const { error: deleteError } = await db.from("isp_customers").delete().eq("id", id);
+      if (deleteError) {
+        await db.from("router_commands").delete()
+          .eq("router_key", "rb3011-main")
+          .eq("command", "customer_delete")
+          .contains("payload", { customer_id: id })
+          .eq("status", "pending");
+        return fail("customer_delete_failed: " + deleteError.message, 503);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_deleted_system_router_cleanup_queued", details: { customer_id: id, username: customer.username, service_type: customer.service_type } });
+      return NextResponse.json({ ok: true, message: "Cliente eliminado de GhostFast. La limpieza del MikroTik quedó en cola y se ejecutará automáticamente cuando el router esté conectado." });
     }
 
     if (body.action === "set_customer_status") {
