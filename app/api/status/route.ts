@@ -13,7 +13,7 @@ export async function GET() {
   if (!agentToken) missing.push("GHOSTFAST_AGENT_TOKEN");
   if (missing.length) {
     return NextResponse.json(
-      { code: "SUPABASE_ENV_MISSING", missing, router: { online: false, last_seen: null } },
+      { code: "SUPABASE_ENV_MISSING", missing, router: { online: false, last_seen: null, agent_version: null } },
       { status: 503 }
     );
   }
