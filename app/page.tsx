@@ -30,7 +30,6 @@ export default function Home(){
  async function createPlan(e:React.FormEvent){e.preventDefault();if(await adminPost({action:"create_plan",...planForm})){setPlanForm({name:"",download_mbps:"20",upload_mbps:"5",burst_download_mbps:"",burst_upload_mbps:"",price:""});}}
  async function createCustomer(e:React.FormEvent){e.preventDefault();if(router.agent_version!=="2"){setNotice("Instala y verifica el agente remoto v2 antes de crear clientes.");return;}if(await adminPost({action:"create_customer",...customerForm})){setCustomerForm({full_name:"",username:"",password:"",service_type:"pppoe",plan_id:"",document_number:"",phone:""});}}
  async function editCustomer(c:Customer){
-  if(router.agent_version!=="2"){setNotice("El agente remoto v2 debe estar conectado para editar clientes.");return;}
   const full_name=window.prompt("Nombre completo:",c.full_name); if(full_name===null)return;
   const username=window.prompt("Usuario:",c.username||""); if(username===null)return;
   const document_number=window.prompt("Documento:",c.document_number||""); if(document_number===null)return;
@@ -42,12 +41,11 @@ export default function Home(){
   const selected=window.prompt("Selecciona el número del nuevo plan:\\n"+planList,String(currentIndex+1)); if(selected===null)return;
   const planIndex=Number(selected)-1; if(!Number.isInteger(planIndex)||!choices[planIndex]){setNotice("Número de plan inválido.");return;}
   const password=window.prompt("Nueva contraseña (deja vacío para conservar la actual):",""); if(password===null)return;
-  if(!window.confirm("¿Guardar los cambios y enviar la nueva velocidad al MikroTik?"))return;
+  if(!window.confirm("¿Guardar los cambios en GhostFast y sincronizarlos automáticamente con el MikroTik cuando esté conectado?"))return;
   await adminPost({action:"update_customer",id:c.id,full_name,username,document_number,phone,plan_id:choices[planIndex].id,password});
  }
  async function deleteCustomer(c:Customer){
-  if(router.agent_version!=="2"){setNotice("El agente remoto v2 debe estar conectado para eliminar clientes.");return;}
-  if(!window.confirm(`¿Eliminar completamente a ${c.full_name} (${c.username})? Se quitará primero del MikroTik y luego de la base de clientes.`))return;
+  if(!window.confirm(`¿Eliminar completamente a ${c.full_name} (${c.username}) de GhostFast ahora? La limpieza del MikroTik se ejecutará automáticamente cuando el router esté conectado.`))return;
   await adminPost({action:"delete_customer",id:c.id});
  }
  useEffect(()=>{fetch("/api/admin/session").then(r=>r.json()).then(d=>setAuthenticated(!!d.authenticated)).catch(()=>setAuthenticated(false)).finally(()=>setAuthChecked(true));refresh();const t=setInterval(refresh,15000);return()=>clearInterval(t);},[]);
