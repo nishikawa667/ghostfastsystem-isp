@@ -87,6 +87,15 @@ export async function POST(req: NextRequest) {
       console.error("AGENT_HEARTBEAT_RPC_FAILED", error.code, error.message);
       return agentScriptError("heartbeat_failed");
     }
+    // Expiration processing is additive and isolated from the normal heartbeat.
+    // The existing agent token is reused; no RouterOS configuration is changed.
+    const { error: expiryQueueError } = await config.db.rpc("agent_queue_expired_customer_cuts", {
+      p_token: config.token,
+      p_router_key: String(payload.router_key),
+    });
+    if (expiryQueueError) {
+      console.error("AGENT_CUSTOMER_EXPIRY_QUEUE_FAILED", expiryQueueError.code, expiryQueueError.message);
+    }
     const response = data ?? { ok: true, commands: [] };
     const commands = Array.isArray(response.commands) ? response.commands : [];
     const quoteRos = (value: unknown) => '"' + String(value ?? "")
