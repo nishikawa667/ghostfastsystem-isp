@@ -223,3 +223,54 @@ begin
   return jsonb_build_object('ok', v_count = 1);
 end;
 $function$;
+
+
+create or replace function public.agent_ticket_commands(
+  p_token text,
+  p_router_key text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path to 'public', 'private', 'extensions', 'pg_temp'
+as $function$
+declare
+  v_commands jsonb;
+begin
+  if p_token is null or not exists (
+    select 1 from private.router_agent_tokens t
+    where t.router_key = p_router_key and t.enabled
+      and t.token_hash = digest(convert_to(p_token, 'UTF8'), 'sha256')
+  ) then
+    raise exception 'unauthorized' using errcode = '42501';
+  end if;
+
+  with picked as (
+    select id
+    from public.router_commands
+    where router_key = p_router_key
+      and status = 'pending'
+      and command in ('ticket_create','ticket_expire','ticket_revoke')
+    order by created_at asc
+    limit 10
+    for update skip locked
+  ), changed as (
+    update public.router_commands c
+    set status = 'sent'
+    from picked p
+    where c.id = p.id
+    returning c.id, c.command, c.payload
+  )
+  select coalesce(
+    jsonb_agg(jsonb_build_object('id', id, 'command', command, 'payload', payload)),
+    '[]'::jsonb
+  )
+  into v_commands
+  from changed;
+
+  return jsonb_build_object('ok', true, 'commands', v_commands);
+end;
+$function$;
+
+revoke all on function public.agent_ticket_commands(text, text) from public;
+grant execute on function public.agent_ticket_commands(text, text) to anon, authenticated;
