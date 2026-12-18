@@ -53,6 +53,61 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, plan: data, message: "Plan guardado; perfiles Hotspot y PPPoE enviados al MikroTik." });
     }
 
+    if (body.action === "update_plan") {
+      const id = String(body.id || "");
+      const name = String(body.name || "").trim().slice(0, 48);
+      const download = Number(body.download_mbps), upload = Number(body.upload_mbps), price = Number(body.price || 0);
+      const burstDownload = body.burst_download_mbps == null || body.burst_download_mbps === "" ? null : Number(body.burst_download_mbps);
+      const burstUpload = body.burst_upload_mbps == null || body.burst_upload_mbps === "" ? null : Number(body.burst_upload_mbps);
+      if (!/^[0-9a-f-]{36}$/i.test(id) || !name || !Number.isFinite(download) || !Number.isFinite(upload) || download <= 0 || upload <= 0 || !Number.isFinite(price) || price < 0) return fail("invalid_plan");
+      if ((burstDownload != null && (!Number.isFinite(burstDownload) || burstDownload < download)) || (burstUpload != null && (!Number.isFinite(burstUpload) || burstUpload < upload))) return fail("invalid_burst");
+      const { data: current, error: readError } = await db.from("isp_plans").select("*").eq("id", id).single();
+      if (readError || !current) return fail("plan_not_found", 404);
+      const values = { name, download_mbps: download, upload_mbps: upload, burst_download_mbps: burstDownload, burst_upload_mbps: burstUpload, price };
+      const { error: updateError } = await db.from("isp_plans").update(values).eq("id", id);
+      if (updateError) return fail(updateError.message, 409);
+      const profileName = "gfs_" + id.replace(/-/g, "").slice(0, 12);
+      const burst = burstDownload != null && burstUpload != null ? ` ${burstUpload}M/${burstDownload}M ${upload}M/${download}M 10s/10s` : "";
+      const rateLimit = `${upload}M/${download}M${burst}`;
+      const { error: queueError } = await db.from("router_commands").insert(["pppoe", "hotspot"].map((service_type) => ({
+        router_key: "rb3011-main", command: "plan_profile_create",
+        payload: { plan_id: id, plan_name: name, service_type, profile_name: profileName, rate_limit: rateLimit },
+      })));
+      if (queueError) {
+        await db.from("isp_plans").update({
+          name: current.name, download_mbps: current.download_mbps, upload_mbps: current.upload_mbps,
+          burst_download_mbps: current.burst_download_mbps, burst_upload_mbps: current.burst_upload_mbps, price: current.price,
+        }).eq("id", id);
+        return fail("plan_sync_queue_failed: " + queueError.message, 503);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "plan_updated_profiles_queued", details: { plan_id: id, profile_name: profileName, rate_limit: rateLimit } });
+      return NextResponse.json({ ok: true, message: "Plan actualizado. Los perfiles Hotspot y PPPoE recibirán las nuevas velocidades automáticamente; los clientes que usan el perfil conservarán su conexión." });
+    }
+
+    if (body.action === "delete_plan") {
+      const id = String(body.id || "");
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return fail("invalid_plan");
+      const { data: plan, error: planError } = await db.from("isp_plans").select("id,name").eq("id", id).single();
+      if (planError || !plan) return fail("plan_not_found", 404);
+      const { data: assigned, error: customerError } = await db.from("isp_customers").select("id").eq("plan_id", id).limit(1);
+      if (customerError) return fail("plan_customer_check_failed", 503);
+      if (assigned?.length) return fail("plan_in_use_reassign_customers_first", 409);
+      const profileName = "gfs_" + id.replace(/-/g, "").slice(0, 12);
+      const { error: queueError } = await db.from("router_commands").insert(["pppoe", "hotspot"].map((service_type) => ({
+        router_key: "rb3011-main", command: "plan_profile_delete",
+        payload: { plan_id: id, plan_name: plan.name, service_type, profile_name: profileName },
+      })));
+      if (queueError) return fail("plan_delete_queue_failed: " + queueError.message, 503);
+      const { error: deleteError } = await db.from("isp_plans").delete().eq("id", id);
+      if (deleteError) {
+        await db.from("router_commands").delete().eq("router_key", "rb3011-main")
+          .eq("command", "plan_profile_delete").contains("payload", { plan_id: id }).eq("status", "pending");
+        return fail("plan_delete_failed: " + deleteError.message, 409);
+      }
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "plan_deleted_profiles_cleanup_queued", details: { plan_id: id, plan_name: plan.name, profile_name: profileName } });
+      return NextResponse.json({ ok: true, message: "Plan eliminado del sistema. La eliminación de sus perfiles Hotspot y PPPoE quedó en cola; no se tocaron clientes ni otros perfiles." });
+    }
+
     if (body.action === "sync_all_plans") {
       const { data: router, error: routerError } = await db.from("routers")
         .select("online,agent_version").eq("router_key", "rb3011-main").maybeSingle();
