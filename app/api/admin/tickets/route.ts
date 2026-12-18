@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
         .order("created_at", { ascending: false })
         .limit(200),
       db.from("gfs_ticket_settings")
-        .select("ether8_hotspot_ready,updated_at")
+        .select("ether8_hotspot_ready,agent_ticket_support_ready,updated_at")
         .eq("id", 1)
         .single(),
       getRouterState(db),
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       packages: packages.data || [],
       tickets: tickets.data || [],
-      settings: settings.data || { ether8_hotspot_ready: false },
+      settings: settings.data || { ether8_hotspot_ready: false, agent_ticket_support_ready: false },
       router: router.data || null,
     });
   } catch {
@@ -101,6 +101,7 @@ export async function POST(req: NextRequest) {
         getRouterState(db),
       ]);
       if (settingsError || !settings?.ether8_hotspot_ready) return fail("ether8_not_ready", 409);
+      if (!settings.agent_ticket_support_ready) return fail("ticket_agent_not_ready", 409);
       if (routerError || !router?.online) return fail("router_offline", 409);
       if (router.agent_version !== "2") return fail("agent_v2_required", 409);
 
