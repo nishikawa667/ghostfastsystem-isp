@@ -152,9 +152,11 @@ export async function POST(req: NextRequest) {
         const username = quoteRos(p.username);
         const disabled = p.disabled === true ? "yes" : "no";
         if (p.service_type === "pppoe") {
-          routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; :if (' + disabled + ' = "yes") do={ /ppp active remove [find where name=' + username + '] }; /ppp secret set $gfsUser disabled=' + disabled;
+          const disconnect = p.disabled === true ? '/ppp active remove [find where name=' + username + ']; ' : "";
+          routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; ' + disconnect + '/ppp secret set $gfsUser disabled=' + disabled;
         } else if (p.service_type === "hotspot") {
-          routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; :if (' + disabled + ' = "yes") do={ /ip hotspot active remove [find where user=' + username + '] }; /ip hotspot user set $gfsUser disabled=' + disabled;
+          const disconnect = p.disabled === true ? '/ip hotspot active remove [find where user=' + username + ']; ' : "";
+          routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; ' + disconnect + '/ip hotspot user set $gfsUser disabled=' + disabled;
         }
       } else if (command === "interface_set_disabled") {
         const name = String(p.name || "");
