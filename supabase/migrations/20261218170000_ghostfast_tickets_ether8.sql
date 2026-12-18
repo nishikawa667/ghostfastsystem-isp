@@ -37,11 +37,27 @@ create table if not exists public.gfs_tickets (
     check (status in ('queued','ready','active','expiring','expired','revoking','revoked','failed')),
   started_at timestamptz,
   expires_at timestamptz,
-  command_id uuid references public.router_commands(id) on delete set null,
+  command_id uuid,
   last_error text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+create table if not exists public.gfs_ticket_commands (
+  id uuid primary key default gen_random_uuid(),
+  router_key text not null references public.routers(router_key) on update cascade on delete cascade,
+  ticket_id uuid not null references public.gfs_tickets(id) on delete cascade,
+  command text not null check (command in ('ticket_create','ticket_expire','ticket_revoke')),
+  payload jsonb not null default '{}'::jsonb,
+  status text not null default 'pending' check (status in ('pending','sent','done','failed','cancelled')),
+  result jsonb,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz,
+  completed_at timestamptz
+);
+create index if not exists gfs_ticket_commands_pending_idx
+  on public.gfs_ticket_commands(router_key, status, created_at);
+create index if not exists gfs_ticket_commands_sent_idx
+  on public.gfs_ticket_commands(router_key, status, sent_at);
 create index if not exists gfs_tickets_status_expiry_idx
   on public.gfs_tickets(router_key, status, expires_at);
 create index if not exists gfs_tickets_package_created_idx
@@ -50,8 +66,9 @@ create index if not exists gfs_tickets_package_created_idx
 alter table public.gfs_ticket_packages enable row level security;
 alter table public.gfs_ticket_settings enable row level security;
 alter table public.gfs_tickets enable row level security;
-revoke all on public.gfs_ticket_packages, public.gfs_ticket_settings, public.gfs_tickets from anon, authenticated;
-grant all on public.gfs_ticket_packages, public.gfs_ticket_settings, public.gfs_tickets to service_role;
+alter table public.gfs_ticket_commands enable row level security;
+revoke all on public.gfs_ticket_packages, public.gfs_ticket_settings, public.gfs_tickets, public.gfs_ticket_commands from anon, authenticated;
+grant all on public.gfs_ticket_packages, public.gfs_ticket_settings, public.gfs_tickets, public.gfs_ticket_commands to service_role;
 
 create or replace function public.agent_ticket_heartbeat(
   p_token text,
@@ -111,9 +128,10 @@ begin
       and expires_at <= now()
     returning id, username
   loop
-    insert into public.router_commands (router_key, command, payload)
+    insert into public.gfs_ticket_commands (router_key, ticket_id, command, payload)
     values (
       p_router_key,
+      v_ticket.id,
       'ticket_expire',
       jsonb_build_object('ticket_id', v_ticket.id, 'username', v_ticket.username)
     )
@@ -133,7 +151,7 @@ $function$;
 revoke all on function public.agent_ticket_heartbeat(text, text, jsonb) from public;
 grant execute on function public.agent_ticket_heartbeat(text, text, jsonb) to anon, authenticated;
 
-create or replace function public.agent_complete_command(
+create or replace function public.agent_ticket_complete_command(
   p_token text,
   p_id uuid,
   p_status text,
@@ -146,15 +164,15 @@ set search_path to 'public', 'private', 'extensions', 'pg_temp'
 as $function$
 declare
   v_key text;
-  v_count integer;
+  v_ticket_id uuid;
   v_command text;
-  v_payload jsonb;
+  v_count integer;
 begin
   if p_status not in ('done','failed') then raise exception 'invalid_status'; end if;
 
-  select router_key, command, payload
-  into v_key, v_command, v_payload
-  from public.router_commands
+  select router_key, ticket_id, command
+  into v_key, v_ticket_id, v_command
+  from public.gfs_ticket_commands
   where id = p_id;
 
   if v_key is null or not exists (
@@ -165,48 +183,26 @@ begin
     raise exception 'unauthorized' using errcode = '42501';
   end if;
 
-  update public.router_commands
+  update public.gfs_ticket_commands
   set status = p_status,
       result = coalesce(p_result, 'null'::jsonb),
       completed_at = now()
   where id = p_id and router_key = v_key and status in ('pending','sent');
   get diagnostics v_count = row_count;
 
-  if v_count = 1 and v_command = 'customer_create' then
-    update public.isp_customers
-    set status = case when p_status = 'done' then 'active' else 'pending' end,
-        updated_at = now()
-    where id = (v_payload->>'customer_id')::uuid;
-  elsif v_count = 1 and v_command = 'customer_status' and p_status = 'done' then
-    update public.isp_customers
-    set status = case when coalesce((v_payload->>'disabled')::boolean, false) then 'suspended' else 'active' end,
-        updated_at = now()
-    where id = (v_payload->>'customer_id')::uuid;
-  elsif v_count = 1 and v_command = 'customer_update' then
-    update public.isp_customers
-    set status = case when p_status = 'done' then 'active' else 'pending' end,
-        updated_at = now()
-    where id = (v_payload->>'customer_id')::uuid;
-  elsif v_count = 1 and v_command = 'customer_delete' then
-    if p_status = 'done' then
-      delete from public.isp_customers where id = (v_payload->>'customer_id')::uuid;
-    else
-      update public.isp_customers set status = 'pending', updated_at = now()
-      where id = (v_payload->>'customer_id')::uuid;
-    end if;
-  elsif v_count = 1 and v_command = 'ticket_create' then
+  if v_count = 1 and v_command = 'ticket_create' then
     update public.gfs_tickets
     set status = case when p_status = 'done' then 'ready' else 'failed' end,
         last_error = case when p_status = 'failed' then coalesce(p_result->>'message', 'routeros_command_failed') else null end,
         updated_at = now()
-    where id = (v_payload->>'ticket_id')::uuid;
+    where id = v_ticket_id;
   elsif v_count = 1 and v_command = 'ticket_expire' then
     update public.gfs_tickets
     set status = case when p_status = 'done' then 'expired' else 'active' end,
         command_id = null,
         last_error = case when p_status = 'failed' then coalesce(p_result->>'message', 'routeros_command_failed') else null end,
         updated_at = now()
-    where id = (v_payload->>'ticket_id')::uuid;
+    where id = v_ticket_id;
   elsif v_count = 1 and v_command = 'ticket_revoke' then
     update public.gfs_tickets
     set status = case
@@ -217,12 +213,15 @@ begin
         command_id = null,
         last_error = case when p_status = 'failed' then coalesce(p_result->>'message', 'routeros_command_failed') else null end,
         updated_at = now()
-    where id = (v_payload->>'ticket_id')::uuid;
+    where id = v_ticket_id;
   end if;
 
   return jsonb_build_object('ok', v_count = 1);
 end;
 $function$;
+
+revoke all on function public.agent_ticket_complete_command(text, uuid, text, jsonb) from public;
+grant execute on function public.agent_ticket_complete_command(text, uuid, text, jsonb) to anon, authenticated;
 
 
 create or replace function public.agent_ticket_commands(
@@ -245,9 +244,16 @@ begin
     raise exception 'unauthorized' using errcode = '42501';
   end if;
 
+  update public.gfs_ticket_commands
+  set status = 'pending', sent_at = null
+  where router_key = p_router_key
+    and status = 'sent'
+    and sent_at is not null
+    and sent_at < now() - interval '2 minutes';
+
   with picked as (
     select id
-    from public.router_commands
+    from public.gfs_ticket_commands
     where router_key = p_router_key
       and status = 'pending'
       and command in ('ticket_create','ticket_expire','ticket_revoke')
@@ -255,8 +261,8 @@ begin
     limit 10
     for update skip locked
   ), changed as (
-    update public.router_commands c
-    set status = 'sent'
+    update public.gfs_ticket_commands c
+    set status = 'sent', sent_at = now()
     from picked p
     where c.id = p.id
     returning c.id, c.command, c.payload
