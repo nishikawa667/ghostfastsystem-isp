@@ -16,6 +16,7 @@ create table if not exists public.gfs_ticket_packages (
 create table if not exists public.gfs_ticket_settings (
   id smallint primary key default 1 check (id = 1),
   ether8_hotspot_ready boolean not null default false,
+  agent_ticket_support_ready boolean not null default false,
   updated_at timestamptz not null default now()
 );
 insert into public.gfs_ticket_settings (id, ether8_hotspot_ready)
