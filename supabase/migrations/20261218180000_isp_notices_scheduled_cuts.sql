@@ -45,6 +45,7 @@ begin
       and c.status = 'active'
       and c.expires_at is not null
       and c.expires_at <= now()
+      and c.username is not null and c.username <> ''
     returning c.id, c.username, c.service_type
   )
   insert into public.router_commands (router_key, command, payload)
