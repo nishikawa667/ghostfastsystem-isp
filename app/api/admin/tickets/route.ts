@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
       if (!packageId || !Number.isInteger(count) || count < 1 || count > 50) return fail("invalid_ticket_batch");
 
       const [{ data: settings, error: settingsError }, { data: router, error: routerError }] = await Promise.all([
-        db.from("gfs_ticket_settings").select("ether8_hotspot_ready").eq("id", 1).single(),
+        db.from("gfs_ticket_settings").select("ether8_hotspot_ready,agent_ticket_support_ready").eq("id", 1).single(),
         getRouterState(db),
       ]);
       if (settingsError || !settings?.ether8_hotspot_ready) return fail("ether8_not_ready", 409);
