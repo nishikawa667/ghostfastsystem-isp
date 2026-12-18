@@ -14,7 +14,7 @@ type Voucher = {
 };
 type TicketData = {
   packages: TicketPackage[]; tickets: Voucher[];
-  settings: { ether8_hotspot_ready: boolean };
+  settings: { ether8_hotspot_ready: boolean; agent_ticket_support_ready: boolean };
   router: { online: boolean; agent_version: string | null; last_seen: string | null } | null;
 };
 
@@ -30,7 +30,7 @@ function durationLabel(minutes: number) {
 }
 
 export default function GhostFastTicketsPage() {
-  const [data, setData] = useState<TicketData>({ packages: [], tickets: [], settings: { ether8_hotspot_ready: false }, router: null });
+  const [data, setData] = useState<TicketData>({ packages: [], tickets: [], settings: { ether8_hotspot_ready: false, agent_ticket_support_ready: false }, router: null });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -97,6 +97,7 @@ export default function GhostFastTicketsPage() {
   async function createTickets() {
     if (!selectedPackage) { setNotice("Selecciona un paquete."); return; }
     if (!data.settings.ether8_hotspot_ready) { setNotice("Primero debe configurarse y probarse el Hotspot dedicado de ether8."); return; }
+    if (!data.settings.agent_ticket_support_ready) { setNotice("La extensión segura del agente V2 para tickets todavía no está instalada y verificada."); return; }
     const amount = Number(quantity);
     if (!Number.isInteger(amount) || amount < 1 || amount > 50) { setNotice("Puedes generar entre 1 y 50 tickets por lote."); return; }
     if (!window.confirm("¿Generar " + amount + " ticket(s)? El código será válido como usuario y contraseña.")) return;
@@ -137,6 +138,7 @@ export default function GhostFastTicketsPage() {
       <article className="stat"><div className="statIcon"><Ticket/></div><span>TICKETS DISPONIBLES</span><strong>{readyCount}</strong><small>Códigos listos para vender</small></article>
       <article className="stat"><div className="statIcon"><Users/></div><span>CLIENTES CONECTADOS</span><strong>{activeCount}</strong><small>Tickets en uso</small></article>
       <article className="stat"><div className="statIcon"><Clock3/></div><span>AGENTE DEL ROUTER</span><strong style={{ fontSize: 20 }}>{data.router?.online && data.router.agent_version === "2" ? "Online V2" : "Sin confirmar"}</strong><small>Conexión de administración</small></article>
+      <article className="stat"><div className="statIcon"><ShieldCheck/></div><span>MOTOR DE TICKETS</span><strong style={{ fontSize: 20 }}>{data.settings.agent_ticket_support_ready ? "Verificado" : "Pendiente"}</strong><small>Integración segura con agente V2</small></article>
     </section>
 
     {!data.settings.ether8_hotspot_ready && <article className="panel" style={{ marginBottom: 18, borderColor: "#8b6b32" }}>
@@ -169,7 +171,7 @@ export default function GhostFastTicketsPage() {
         <label style={{ display: "grid", gap: 7, marginTop: 14, color: "#9eb0c8", fontSize: 11 }}>Cantidad
           <input type="number" min="1" max="50" value={quantity} onChange={e => setQuantity(e.target.value)} style={{ background: "#0a1422", border: "1px solid #2a3b54", borderRadius: 8, padding: 11, color: "#edf3fc" }}/>
         </label>
-        <button className="primary" style={{ marginTop: 16, width: "100%" }} disabled={saving || !data.settings.ether8_hotspot_ready || !data.packages.some(p => p.active)} onClick={() => void createTickets()}>{saving ? "Generando…" : "Generar tickets"}</button>
+        <button className="primary" style={{ marginTop: 16, width: "100%" }} disabled={saving || !data.settings.ether8_hotspot_ready || !data.settings.agent_ticket_support_ready || !data.packages.some(p => p.active)} onClick={() => void createTickets()}>{saving ? "Generando…" : "Generar tickets"}</button>
         <p className="muted" style={{ marginTop: 12 }}>El código se ingresa como usuario y también como contraseña. El tiempo comienza al primer acceso y vence de forma continua, aunque el cliente se desconecte.</p>
       </article>
     </div>
