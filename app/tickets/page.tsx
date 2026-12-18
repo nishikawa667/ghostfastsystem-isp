@@ -109,6 +109,11 @@ export default function GhostFastTicketsPage() {
     await post({ action: "set_port_ready", ready: true });
   }
 
+  async function confirmAgentReady() {
+    if (!window.confirm("Confirma solo después de instalar el scheduler independiente GHOSTFAST TICKETS y comprobar que consulta y confirma comandos sin modificar el agente V2. ¿Marcar el motor como verificado?")) return;
+    await post({ action: "set_agent_ready", ready: true });
+  }
+
   async function revoke(ticket: Voucher) {
     if (!window.confirm("¿Revocar el ticket " + ticket.username + "? El usuario será desconectado y deshabilitado en el MikroTik.")) return;
     await post({ action: "revoke_ticket", id: ticket.id });
@@ -145,6 +150,12 @@ export default function GhostFastTicketsPage() {
       <div className="panelHead"><div><span className="eyebrow">ACTIVACIÓN SEGURA</span><h2>Ether8 todavía no está habilitado para vender</h2></div><ShieldCheck size={22}/></div>
       <p className="muted" style={{ margin: "12px 0" }}>Primero configuraremos y probaremos el DHCP, Hotspot y portal cautivo exclusivos de ether8. Hasta entonces, la generación de tickets permanece bloqueada.</p>
       <button className="smallAction" disabled={saving || !data.router?.online || data.router.agent_version !== "2"} onClick={() => void confirmPortReady()}>Confirmar ether8 configurado y probado</button>
+    </article>}
+
+    {data.settings.ether8_hotspot_ready && !data.settings.agent_ticket_support_ready && <article className="panel" style={{ marginBottom: 18 }}>
+      <div className="panelHead"><div><span className="eyebrow">INTEGRACIÓN AISLADA</span><h2>Motor independiente de tickets pendiente</h2></div><ShieldCheck size={22}/></div>
+      <p className="muted" style={{ margin: "12px 0" }}>Primero instalaremos el scheduler exclusivo de tickets y comprobaremos el ciclo de consulta y confirmación. No se modifica el agente V2 ni su token.</p>
+      <button className="smallAction" disabled={saving || !data.router?.online || data.router.agent_version !== "2"} onClick={() => void confirmAgentReady()}>Confirmar motor de tickets instalado y probado</button>
     </article>}
 
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 18, marginBottom: 18 }}>
