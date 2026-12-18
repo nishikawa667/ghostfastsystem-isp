@@ -144,8 +144,9 @@ export async function POST(req: NextRequest) {
           hotspot_server: "hotspot-ether8",
           comment: "GFS-TICKET-" + ticket.id,
         };
-        const { data: command, error: commandError } = await db.from("router_commands").insert({
+        const { data: command, error: commandError } = await db.from("gfs_ticket_commands").insert({
           router_key: "rb3011-main",
+          ticket_id: ticket.id,
           command: "ticket_create",
           payload,
         }).select("id").single();
@@ -159,7 +160,7 @@ export async function POST(req: NextRequest) {
           .update({ command_id: command.id, updated_at: new Date().toISOString() })
           .eq("id", ticket.id);
         if (updateError) {
-          await db.from("router_commands").update({ status: "cancelled" }).eq("id", command.id);
+          await db.from("gfs_ticket_commands").update({ status: "cancelled" }).eq("id", command.id);
           await db.from("gfs_tickets").delete().eq("id", ticket.id);
           return fail("ticket_command_link_failed", 503);
         }
@@ -185,8 +186,9 @@ export async function POST(req: NextRequest) {
       if (routerError || !router?.online) return fail("router_offline", 409);
       if (router.agent_version !== "2") return fail("agent_v2_required", 409);
 
-      const { data: command, error: commandError } = await db.from("router_commands").insert({
+      const { data: command, error: commandError } = await db.from("gfs_ticket_commands").insert({
         router_key: "rb3011-main",
+        ticket_id: ticket.id,
         command: "ticket_revoke",
         payload: { ticket_id: ticket.id, username: ticket.username },
       }).select("id").single();
@@ -196,7 +198,7 @@ export async function POST(req: NextRequest) {
         .update({ status: "revoking", command_id: command.id, updated_at: new Date().toISOString() })
         .eq("id", id);
       if (updateError) {
-        await db.from("router_commands").update({ status: "cancelled" }).eq("id", command.id);
+        await db.from("gfs_ticket_commands").update({ status: "cancelled" }).eq("id", command.id);
         return fail("ticket_revoke_update_failed", 503);
       }
       return NextResponse.json({ ok: true, message: "Revocación enviada al MikroTik." });
