@@ -53,6 +53,46 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, plan: data, message: "Plan guardado; perfiles Hotspot y PPPoE enviados al MikroTik." });
     }
 
+    if (body.action === "sync_all_plans") {
+      const { data: router, error: routerError } = await db.from("routers")
+        .select("online,agent_version").eq("router_key", "rb3011-main").maybeSingle();
+      if (routerError) return fail("router_status_unavailable", 503);
+      if (!router?.online) return fail("router_offline", 409);
+      if (router.agent_version !== "2") return fail("agent_v2_required", 409);
+
+      const { data: plans, error: plansError } = await db.from("isp_plans")
+        .select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps")
+        .order("created_at", { ascending: true });
+      if (plansError) return fail("plans_read_failed: " + plansError.message, 503);
+      if (!plans?.length) return NextResponse.json({ ok: true, message: "No hay planes registrados para sincronizar." });
+
+      const commands = plans.flatMap((plan) => {
+        const profileName = "gfs_" + plan.id.replace(/-/g, "").slice(0, 12);
+        const upload = Number(plan.upload_mbps);
+        const download = Number(plan.download_mbps);
+        const burst = plan.burst_download_mbps != null && plan.burst_upload_mbps != null
+          ? ` ${Number(plan.burst_upload_mbps)}M/${Number(plan.burst_download_mbps)}M ${upload}M/${download}M 10s/10s`
+          : "";
+        const rateLimit = `${upload}M/${download}M${burst}`;
+        return (["pppoe", "hotspot"] as const).map((service_type) => ({
+          router_key: "rb3011-main",
+          command: "plan_profile_create",
+          payload: { plan_id: plan.id, plan_name: plan.name, service_type, profile_name: profileName, rate_limit: rateLimit },
+        }));
+      });
+
+      const { error: queueError } = await db.from("router_commands").insert(commands);
+      if (queueError) return fail("plan_sync_queue_failed: " + queueError.message, 503);
+      await db.from("router_audit").insert({
+        router_key: "rb3011-main", actor: "admin", action: "all_plan_profiles_sync_queued",
+        details: { plans_count: plans.length, profiles_count: commands.length, services: ["hotspot", "pppoe"] },
+      });
+      return NextResponse.json({
+        ok: true,
+        message: `Sincronización enviada: ${plans.length} planes para Hotspot (ether5 y ether10) y PPPoE (ether6). El MikroTik confirmará cada perfil.`,
+      });
+    }
+
     if (body.action === "set_plan_active") {
       const { error } = await db.from("isp_plans").update({ active: !!body.active }).eq("id", body.id);
       if (error) return fail(error.message, 409);
