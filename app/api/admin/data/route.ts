@@ -9,15 +9,16 @@ export async function GET(req: NextRequest) {
   if (!isAdmin(req)) return fail("unauthorized", 401);
   try {
     const db = adminDb();
-    const [plans, customers, commands, router] = await Promise.all([
+    const [plans, customers, commands, router, notices] = await Promise.all([
       db.from("isp_plans").select("id,name,download_mbps,upload_mbps,burst_download_mbps,burst_upload_mbps,price,active,created_at").order("created_at", { ascending: false }),
       db.from("isp_customers").select("id,full_name,document_number,phone,service_type,username,ip_address,mac_address,plan_id,status,expires_at,notes,created_at,updated_at").order("created_at", { ascending: false }),
       db.from("router_commands").select("id,command,status,result,created_at,completed_at").eq("router_key", "rb3011-main").order("created_at", { ascending: false }).limit(30),
       db.from("routers").select("online,last_seen,identity,version,active_hotspot_sessions,active_pppoe_sessions,sessions_seen_at").eq("router_key", "rb3011-main").maybeSingle(),
+      db.from("isp_notices").select("id,title,body,target_type,customer_id,published_at,expires_at,created_at").order("created_at", { ascending: false }).limit(100),
     ]);
-    const error = plans.error || customers.error || commands.error || router.error;
+    const error = plans.error || customers.error || commands.error || router.error || notices.error;
     if (error) return fail(error.message, 503);
-    return NextResponse.json({ plans: plans.data || [], customers: customers.data || [], commands: commands.data || [], router: router.data || null });
+    return NextResponse.json({ plans: plans.data || [], customers: customers.data || [], commands: commands.data || [], router: router.data || null, notices: notices.data || [] });
   } catch { return fail("admin_data_failed", 503); }
 }
 
@@ -256,6 +257,49 @@ export async function POST(req: NextRequest) {
       }
       await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_deleted_system_router_cleanup_queued", details: { customer_id: id, username: customer.username, service_type: customer.service_type } });
       return NextResponse.json({ ok: true, message: "Cliente eliminado de GhostFast. La limpieza del MikroTik quedó en cola y se ejecutará automáticamente cuando el router esté conectado." });
+    }
+
+    if (body.action === "set_customer_expiry") {
+      const id = String(body.id || "");
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return fail("invalid_customer");
+      let expiresAt: string | null = null;
+      if (body.expires_at != null && body.expires_at !== "") {
+        const parsed = new Date(String(body.expires_at));
+        if (!Number.isFinite(parsed.getTime())) return fail("invalid_expiry_date");
+        expiresAt = parsed.toISOString();
+      }
+      const { data: customer, error: customerError } = await db.from("isp_customers")
+        .select("id,username,service_type,status").eq("id", id).single();
+      if (customerError || !customer) return fail("customer_not_found", 404);
+      if (customer.status === "cancelled") return fail("customer_cancelled", 409);
+      const { error: updateError } = await db.from("isp_customers")
+        .update({ expires_at: expiresAt, updated_at: new Date().toISOString() }).eq("id", id);
+      if (updateError) return fail("customer_expiry_update_failed", 503);
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_expiry_updated", details: { customer_id: id, username: customer.username, service_type: customer.service_type, expires_at: expiresAt } });
+      return NextResponse.json({ ok: true, message: expiresAt ? "Fecha límite guardada. El agente existente ejecutará el corte al vencer y confirmará el resultado." : "Fecha límite de corte eliminada." });
+    }
+
+    if (body.action === "create_notice") {
+      const title = String(body.title || "").trim().slice(0, 120);
+      const message = String(body.body || "").trim().slice(0, 2000);
+      const targetType = String(body.target_type || "all");
+      const customerId = body.customer_id == null || body.customer_id === "" ? null : String(body.customer_id);
+      if (title.length < 2 || message.length < 2 || !["all", "hotspot", "pppoe", "customer"].includes(targetType)) return fail("invalid_notice");
+      if ((targetType === "customer" && !/^[0-9a-f-]{36}$/i.test(customerId || "")) || (targetType !== "customer" && customerId)) return fail("invalid_notice_target");
+      if (targetType === "customer") {
+        const { data: target, error: targetError } = await db.from("isp_customers").select("id").eq("id", customerId).single();
+        if (targetError || !target) return fail("notice_customer_not_found", 404);
+      }
+      let noticeExpires: string | null = null;
+      if (body.expires_at) {
+        const parsed = new Date(String(body.expires_at));
+        if (!Number.isFinite(parsed.getTime())) return fail("invalid_notice_expiry");
+        noticeExpires = parsed.toISOString();
+      }
+      const { data: created, error: createError } = await db.from("isp_notices").insert({ title, body: message, target_type: targetType, customer_id: customerId, expires_at: noticeExpires }).select("id,title,body,target_type,customer_id,published_at,expires_at,created_at").single();
+      if (createError) return fail("notice_create_failed: " + createError.message, 503);
+      await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "isp_notice_published", details: { notice_id: created.id, target_type: targetType, customer_id: customerId } });
+      return NextResponse.json({ ok: true, notice: created, message: "Aviso publicado en la página de avisos para los clientes seleccionados. No se envió por WhatsApp." });
     }
 
     if (body.action === "set_customer_status") {
