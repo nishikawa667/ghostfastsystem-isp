@@ -35,7 +35,7 @@ async function completeCommand(cfg: NonNullable<ReturnType<typeof config>>, body
   if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id)) {
     return NextResponse.json({ error: "invalid_command_id" }, { status: 400 });
   }
-  const { data, error } = await cfg.db.rpc("agent_complete_command", {
+  const { data, error } = await cfg.db.rpc("agent_ticket_complete_command", {
     p_token: cfg.token,
     p_id: body.id,
     p_status: body.status === "done" ? "done" : "failed",
