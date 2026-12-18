@@ -305,14 +305,15 @@ export async function POST(req: NextRequest) {
     if (body.action === "set_customer_status") {
       const status = String(body.status || "");
       if (!["active", "suspended"].includes(status)) return fail("invalid_status");
-      const { data: customer, error } = await db.from("isp_customers").select("id,username,service_type").eq("id", body.id).single();
+      const { data: customer, error } = await db.from("isp_customers").select("id,username,service_type,expires_at").eq("id", body.id).single();
       if (error || !customer) return fail("customer_not_found", 404);
       const { error: qError } = await db.from("router_commands").insert({
         router_key: "rb3011-main", command: "customer_status",
         payload: { customer_id: customer.id, username: customer.username, service_type: customer.service_type, disabled: status === "suspended" },
       });
       if (qError) return fail("command_queue_failed", 503);
-      await db.from("isp_customers").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", body.id);
+      const clearExpiredCutoff = status === "active" && customer.expires_at && new Date(customer.expires_at).getTime() <= Date.now();
+      await db.from("isp_customers").update({ status: "pending", ...(clearExpiredCutoff ? { expires_at: null } : {}), updated_at: new Date().toISOString() }).eq("id", body.id);
       await db.from("router_audit").insert({ router_key: "rb3011-main", actor: "admin", action: "customer_status_queued", details: { customer_id: customer.id, requested_status: status } });
       return NextResponse.json({ ok: true, message: "Cambio enviado a la cola del MikroTik." });
     }
