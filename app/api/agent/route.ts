@@ -151,8 +151,11 @@ export async function POST(req: NextRequest) {
       } else if (command === "customer_status") {
         const username = quoteRos(p.username);
         const disabled = p.disabled === true ? "yes" : "no";
-        if (p.service_type === "pppoe") routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; /ppp secret set $gfsUser disabled=' + disabled;
-        else if (p.service_type === "hotspot") routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; /ip hotspot user set $gfsUser disabled=' + disabled;
+        if (p.service_type === "pppoe") {
+          routerCommand = ':local gfsUser [/ppp secret find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "pppoe_user_not_found" }; :if (' + disabled + ' = "yes") do={ /ppp active remove [find where name=' + username + '] }; /ppp secret set $gfsUser disabled=' + disabled;
+        } else if (p.service_type === "hotspot") {
+          routerCommand = ':local gfsUser [/ip hotspot user find where name=' + username + ']; :if ([:len $gfsUser] = 0) do={ :error "hotspot_user_not_found" }; :if (' + disabled + ' = "yes") do={ /ip hotspot active remove [find where user=' + username + '] }; /ip hotspot user set $gfsUser disabled=' + disabled;
+        }
       } else if (command === "interface_set_disabled") {
         const name = String(p.name || "");
         if (!/^[A-Za-z0-9_.-]{1,32}$/.test(name) || typeof p.disabled !== "boolean") continue;
