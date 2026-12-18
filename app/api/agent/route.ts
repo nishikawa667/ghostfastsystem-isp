@@ -123,6 +123,15 @@ export async function POST(req: NextRequest) {
         } else if (p.service_type === "hotspot") {
           routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] = 0) do={ /ip hotspot user profile add name=' + profile + ' rate-limit=' + rate + ' } else={ /ip hotspot user profile set $gfsProfile rate-limit=' + rate + ' }';
         }
+      } else if (command === "plan_profile_delete") {
+        const rawProfile = String(p.profile_name || "");
+        if (!/^gfs_[0-9a-f]{12}$/i.test(rawProfile)) continue;
+        const profile = quoteRos(rawProfile);
+        if (p.service_type === "pppoe") {
+          routerCommand = ':local gfsProfile [/ppp profile find where name=' + profile + ']; :if ([:len $gfsProfile] > 0) do={ :local gfsUsers [/ppp secret find where profile=' + profile + ']; :if ([:len $gfsUsers] > 0) do={ :error "pppoe_profile_in_use" }; /ppp profile remove $gfsProfile }';
+        } else if (p.service_type === "hotspot") {
+          routerCommand = ':local gfsProfile [/ip hotspot user profile find where name=' + profile + ']; :if ([:len $gfsProfile] > 0) do={ :local gfsUsers [/ip hotspot user find where profile=' + profile + ']; :if ([:len $gfsUsers] > 0) do={ :error "hotspot_profile_in_use" }; /ip hotspot user profile remove $gfsProfile }';
+        }
       } else if (command === "customer_update") {
         const username = quoteRos(p.username);
         const oldUsername = quoteRos(p.old_username || p.username);
