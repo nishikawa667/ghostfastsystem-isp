@@ -45,6 +45,16 @@ export async function POST(req: NextRequest) {
       console.error("AGENT_SESSIONS_RPC_FAILED", error.code, error.message);
       return NextResponse.json({ error: "session_update_failed" }, { status: 503 });
     }
+    // Separate ticket timing from the existing agent heartbeat/session RPC.
+    // Failure here is logged only; it must not break the current session reporter.
+    const { error: ticketSyncError } = await db.rpc("agent_ticket_heartbeat", {
+      p_token: token,
+      p_router_key: "rb3011-main",
+      p_sessions: hotspot,
+    });
+    if (ticketSyncError) {
+      console.error("AGENT_TICKET_HEARTBEAT_FAILED", ticketSyncError.code, ticketSyncError.message);
+    }
     return NextResponse.json(data ?? { ok: true }, {
       headers: { "Cache-Control": "no-store" },
     });
