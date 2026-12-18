@@ -22,8 +22,11 @@ El scheduler consulta únicamente comandos `ticket_create`, `ticket_expire` y `t
     :global gfsAgentToken
     :if ([:len $gfsAgentToken] != 64) do={ :error "gfs_agent_token_unavailable" }
     :local response [/tool fetch url="https://ghostfastsystem-isp-nishikawa667.vercel.app/api/tickets/agent" http-method=post http-header-field=("Authorization: Bearer " . $gfsAgentToken . ",Content-Type: application/json") http-data="{\"action\":\"poll\"}" output=user as-value]
-    :local script ($response->"data")
-    :if ([:len $script] > 0) do={ :parse $script }
+    :local responseBody ($response->"data")
+    :if ([:len $responseBody] > 0) do={
+      :local executeCommands [:parse $responseBody]
+      $executeCommands
+    }
   } on-error={
     :log error "GhostFast Tickets: error consultando la cola"
   }
