@@ -91,6 +91,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, message: "Ether8 marcado como listo. Confirma esta opción únicamente después de probar el Hotspot dedicado." });
     }
 
+    if (body.action === "set_agent_ready") {
+      if (body.ready !== true) return fail("invalid_agent_confirmation");
+      const { data: router, error: routerError } = await getRouterState(db);
+      if (routerError || !router?.online) return fail("router_offline", 409);
+      if (router.agent_version !== "2") return fail("agent_v2_required", 409);
+      const { error } = await db.from("gfs_ticket_settings")
+        .update({ agent_ticket_support_ready: true, updated_at: new Date().toISOString() })
+        .eq("id", 1);
+      if (error) return fail(error.message, 503);
+      return NextResponse.json({ ok: true, message: "Motor independiente de tickets marcado como verificado." });
+    }
+
     if (body.action === "create_tickets") {
       const packageId = String(body.package_id || "");
       const count = Number(body.count);
